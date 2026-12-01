@@ -1,0 +1,82 @@
+name: Promote verified v0.6.0 manual installers
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/promote-v060-manual.yml'
+      - 'scripts/promote_v060_manual.py'
+      - 'scripts/test_promote_v060_manual.py'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'verify (read only), draft (private), publish (public)'
+        type: choice
+        options: [verify, draft, publish]
+        default: verify
+        required: true
+      confirm:
+        description: 'Publish only: PUBLISH v0.6.0 fce3773'
+        type: string
+        required: false
+      accept_runtime:
+        description: 'Real campus and three-platform runtime acceptance completed'
+        type: boolean
+        default: false
+      accept_licenses:
+        description: 'Native libraries and final distribution license obligations reviewed'
+        type: boolean
+        default: false
+      accept_unsigned:
+        description: 'Manual-download mode and unsigned/unnotarized OS installer scope accepted'
+        type: boolean
+        default: false
+      acceptance_evidence:
+        description: 'Public repository issue/comment URL recording real acceptance (no secrets)'
+        type: string
+        required: false
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: promote-v060-manual-${{ github.event_name == 'pull_request' && github.event.pull_request.number || 'maintainer' }}
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: github.repository == 'NoRegret-L/tyut-keepalive' && (github.event_name == 'pull_request' || inputs.mode == 'verify')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python scripts/test_promote_v060_manual.py
+      - name: Verify exact original candidate without publication
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python scripts/promote_v060_manual.py verify
+  mutate:
+    if: github.repository == 'NoRegret-L/tyut-keepalive' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.actor == 'NoRegret-L' && github.triggering_actor == 'NoRegret-L' && (inputs.mode == 'draft' || inputs.mode == 'publish')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python scripts/test_promote_v060_manual.py
+      - name: Verify original bytes and apply explicitly requested release action
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MODE: ${{ inputs.mode }}
+          CONFIRM: ${{ inputs.confirm }}
+          ACCEPT_RUNTIME: ${{ inputs.accept_runtime }}
+          ACCEPT_LICENSES: ${{ inputs.accept_licenses }}
+          ACCEPT_UNSIGNED: ${{ inputs.accept_unsigned }}
+          ACCEPTANCE_EVIDENCE: ${{ inputs.acceptance_evidence }}
+        run: python scripts/promote_v060_manual.py "$MODE"
