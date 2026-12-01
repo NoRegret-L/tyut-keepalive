@@ -109,8 +109,8 @@ fn portal_body(body: &str) -> bool {
 fn portal_client_ip(body: &str) -> Option<Ipv4Addr> {
     // Share the exact evidence extractor with authentication IP discovery.
     for pattern in [
-        r#"v46ip\s*[:=]\s*["']([^"']+)""#,
-        r#"wlan_user_ip["']?\s*[:=]\s*["']([^"']+)""#,
+        r#"v46ip\s*[:=]\s*["']([^"']+)["']"#,
+        r#"wlan_user_ip["']?\s*[:=]\s*["']([^"']+)["']"#,
     ] {
         let re = Regex::new(pattern).expect("static portal IP pattern");
         if let Some(ip) = re.captures(body)
@@ -353,6 +353,19 @@ fn login(client: &Client, ip: Ipv4Addr, credentials: &Credentials, cancelled: &A
     Ok(outcome)
 }
 
+// The preflight is deliberately credential-free. A failed or cancelled
+// preflight must never be followed by credential submission.
+fn authenticate_after_preflight(
+    cancelled: &AtomicBool,
+    preflight: impl FnOnce() -> Result<()>,
+    submit: impl FnOnce() -> Result<LoginOutcome>,
+) -> Result<LoginOutcome> {
+    anyhow::ensure!(!cancelled.load(Ordering::Acquire), "认证任务已取消");
+    preflight()?;
+    anyhow::ensure!(!cancelled.load(Ordering::Acquire), "认证任务已取消");
+    submit()
+}
+
 pub(crate) fn attempt_login(credentials: &Credentials, mac_override: Option<&str>, cancelled: &AtomicBool) -> Result<(LoginOutcome, NetworkObservation)> {
     anyhow::ensure!(!cancelled.load(Ordering::Acquire), "认证任务已取消");
     let ip = local_ip()?;
@@ -383,9 +396,14 @@ pub(crate) fn attempt_login(credentials: &Credentials, mac_override: Option<&str
     };
     log("已确定认证使用的客户端 IP");
     anyhow::ensure!(!cancelled.load(Ordering::Acquire), "认证任务已取消");
-    load_config(&client, user_ip, &mac)?;
-    thread::sleep(Duration::from_millis(500));
-    let outcome = login(&client, user_ip, credentials, cancelled)?;
+    let outcome = authenticate_after_preflight(
+        cancelled,
+        || load_config(&client, user_ip, &mac),
+        || {
+            thread::sleep(Duration::from_millis(500));
+            login(&client, user_ip, credentials, cancelled)
+        },
+    )?;
     anyhow::ensure!(!cancelled.load(Ordering::Acquire), "认证任务已取消");
     // Use an independent client; never send the login session to the public probe.
     let observation = if outcome == LoginOutcome::BadPassword {
@@ -551,8 +569,30 @@ mod tests {
     }
 
     #[test]
+    fn failed_or_cancelled_preflight_never_submits_credentials() {
+        let (base, server) = mock_http(vec![("/config", "503 Service Unavailable", "", "")]);
+        let client = probe_client().unwrap();
+        let cancelled = AtomicBool::new(false);
+        let result = authenticate_after_preflight(&cancelled, || {
+            let response = client.get(format!("{base}/config")).send()?;
+            anyhow::ensure!(response.status().is_success(), "preflight failed");
+            Ok(())
+        }, || panic!("credential submission after failed preflight"));
+        assert!(result.is_err());
+        server.join().unwrap();
+        let result = authenticate_after_preflight(&cancelled, || {
+            cancelled.store(true, Ordering::Release);
+            Ok(())
+        }, || panic!("credential submission after cancellation"));
+        assert!(result.is_err());
+    }
+
+    #[test]
     fn cancelled_probe_does_not_contact_endpoints() {
-        // Invalid test URLs would return errors; no network is needed.
-        assert_eq!(check_network_at(&probe_client().unwrap(), &["invalid"], "invalid", &AtomicBool::new(true)), NetworkObservation::Unknown);
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        assert_eq!(check_network_at(&probe_client().unwrap(), &[&url], &url, &AtomicBool::new(true)), NetworkObservation::Unknown);
+        assert!(matches!(listener.accept(), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock));
     }
 }
