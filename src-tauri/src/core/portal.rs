@@ -237,6 +237,9 @@ pub(crate) fn interpret_login(text: &str) -> LoginOutcome {
             None => return LoginOutcome::Indeterminate,
         }
     } else { text };
+    if !payload.trim_start().starts_with('{') {
+        return LoginOutcome::Indeterminate;
+    }
     #[derive(serde::Deserialize)]
     struct Reply {
         result: Option<i64>,
@@ -326,7 +329,8 @@ pub(crate) fn attempt_login(credentials: &Credentials, mac_override: Option<&str
     let observation = if outcome == LoginOutcome::BadPassword {
         NetworkObservation::Unknown
     } else {
-        check_network(&self::client(None)?)
+        self::client(None).map(|probe| check_network(&probe))
+            .unwrap_or(NetworkObservation::Unknown)
     };
     anyhow::ensure!(!cancelled.load(Ordering::Acquire), "认证任务已取消");
     Ok((outcome, observation))
@@ -356,6 +360,7 @@ mod tests {
             r#"{"result":0,"msg":"认证成功"}"#,
             r#"{"result":0,"msg":"尚未在线"}"#,
             r#"{"nested":{"result":1,"msg":"认证成功"}}"#,
+            r#"[1,"认证成功"]"#,
             r#"{"result":1,"msg":"认证成功","result":0}"#,
             r#"other({"result":1,"msg":"认证成功"})"#,
             r#"dr1004({"result":1,"msg":"认证成功"}) trailing"#,
