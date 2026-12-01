@@ -12,9 +12,11 @@ use reqwest::{
 use std::{
     net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket},
     sync::OnceLock,
-    thread,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
+
+#[cfg(test)]
+use std::thread;
 
 use crate::{
     config::{xor_encode, Credentials},
@@ -542,7 +544,7 @@ mod tests {
         let primary = format!("{base}/primary");
         let fallback = format!("{base}/fallback");
         let portal = format!("{base}/portal");
-        let outcome = check_network_at(&probe_client().unwrap(), &[&primary, &fallback], &portal, &Cancellation::new(false));
+        let outcome = check_network_at(&probe_client().unwrap(), &[&primary, &fallback], &portal, &Cancellation::new());
         server.join().unwrap();
         outcome
     }
