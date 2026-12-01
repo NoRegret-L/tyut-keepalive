@@ -8,7 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tauri::{AppHandle, Emitter, Listener, Manager};
-use crate::core::{config, credentials, portal};
+use crate::core::{cancel::Cancellation, config, credentials, portal};
 
 const WATCH_INTERVAL: Duration = Duration::from_secs(600);
 const RETRY_INITIAL: Duration = Duration::from_secs(10);
@@ -123,8 +123,8 @@ impl Gate {
         has_credentials && !self.paused && !self.sleeping
     }
 }
-fn invalidate(generation: &mut u64, cancellation: &Option<Arc<AtomicBool>>) {
-    if let Some(flag) = cancellation { flag.store(true, Ordering::Release); }
+fn invalidate(generation: &mut u64, cancellation: &Option<Arc<Cancellation>>) {
+    if let Some(flag) = cancellation { flag.cancel(); }
     *generation = generation.wrapping_add(1);
 }
 fn publish_gate(app: &AppHandle, shared: &SharedStatus, status: &mut Status,
@@ -202,19 +202,26 @@ fn recovery_schedule(task: Task, outcome: Outcome, retry: Duration) -> (Task, Du
     }
 }
 
-fn launch(tx: Sender<Event>, generation: u64, task: Task, value: config::Credentials, cancelled: Arc<AtomicBool>) {
+fn launch(tx: Sender<Event>, generation: u64, task: Task, value: config::Credentials, cancelled: Arc<Cancellation>, resources: Arc<Mutex<portal::NetworkResources>>) {
     thread::spawn(move || {
         let outcome = (|| -> Result<Outcome> {
-            anyhow::ensure!(!cancelled.load(Ordering::Acquire), "任务已取消");
+            anyhow::ensure!(!cancelled.is_cancelled(), "任务已取消");
+            let mut resources = resources.lock().map_err(|_| anyhow::anyhow!("网络资源不可用"))?;
             if task != Task::Login {
-                let client = portal::probe_client()?;
+                let client = resources.probe()?;
                 let observation = portal::check_network(&client, &cancelled);
-                anyhow::ensure!(!cancelled.load(Ordering::Acquire), "任务已取消");
+                anyhow::ensure!(!cancelled.is_cancelled(), "任务已取消");
                 if !should_login(task, observation) {
                     return Ok(Outcome::Checked(observation));
                 }
             }
-            let (result, observation) = portal::attempt_login(&value, None, &cancelled)?;
+            let (result, observation) = match portal::attempt_login(&mut resources, &value, None, &cancelled) {
+                Ok(outcome) => outcome,
+                Err(error) => {
+                    resources.clear_failed_auth();
+                    return Err(error);
+                }
+            };
             Ok(Outcome::Authenticated(result, observation))
         })().unwrap_or(Outcome::Failed);
         // Network errors may include sensitive URLs. Only send a classified result.
@@ -268,7 +275,8 @@ pub(crate) fn start_worker(app: AppHandle, shared: SharedStatus) -> Result<()> {
         let mut generation = 0_u64;
         let mut retry = RETRY_INITIAL;
         let mut running: Option<(u64, Task)> = None;
-        let mut cancellation: Option<Arc<AtomicBool>> = None;
+        let mut cancellation: Option<Arc<Cancellation>> = None;
+        let mut resources = Arc::new(Mutex::new(portal::NetworkResources::default()));
         let mut next = None;
         if let Some(value) = &active {
             status.account = config::masked_account(&value.account);
@@ -296,9 +304,9 @@ pub(crate) fn start_worker(app: AppHandle, shared: SharedStatus) -> Result<()> {
                         Task::Login => (ConnectionState::LoggingIn, "正在尝试登录"),
                     };
                     publish(&app, &shared, &mut status, state, message);
-                    let cancelled = Arc::new(AtomicBool::new(false));
+                    let cancelled = Arc::new(Cancellation::new());
                     cancellation = Some(cancelled.clone());
-                    launch(tx.clone(), generation, task, value, cancelled);
+                    launch(tx.clone(), generation, task, value, cancelled, resources.clone());
                 }
                 Ok(Event::Reconnect) => {
                     if !gate.manual(active.is_some()) {
@@ -307,6 +315,7 @@ pub(crate) fn start_worker(app: AppHandle, shared: SharedStatus) -> Result<()> {
                     if running != Some((generation, Task::Login)) {
                         // Only explicit reconnect is allowed to retry rejected credentials.
                         invalidate(&mut generation, &cancellation);
+                        resources = Arc::new(Mutex::new(portal::NetworkResources::default()));
                         next = due(Task::Login, Duration::ZERO);
                         status.schedule = None;
                         emit_status(&app, &shared, &status);
@@ -316,6 +325,7 @@ pub(crate) fn start_worker(app: AppHandle, shared: SharedStatus) -> Result<()> {
                     if gate.paused != paused {
                         gate.paused = paused;
                         invalidate(&mut generation, &cancellation);
+                        resources = Arc::new(Mutex::new(portal::NetworkResources::default()));
                         next = None;
                         if !paused && gate.automatic(active.is_some()) {
                             retry = RETRY_INITIAL;
@@ -329,6 +339,7 @@ pub(crate) fn start_worker(app: AppHandle, shared: SharedStatus) -> Result<()> {
                     if gate.sleeping { continue; }
                     gate.sleeping = true;
                     invalidate(&mut generation, &cancellation);
+                    resources = Arc::new(Mutex::new(portal::NetworkResources::default()));
                     next = None;
                     crate::telemetry::context_changed(&app, crate::telemetry::Kind::SystemSuspended);
                     publish_gate(&app, &shared, &mut status, &gate, idle, active.is_some());
@@ -337,6 +348,7 @@ pub(crate) fn start_worker(app: AppHandle, shared: SharedStatus) -> Result<()> {
                     // Accept wake even when the platform missed the preceding suspend.
                     gate.sleeping = false;
                     invalidate(&mut generation, &cancellation);
+                    resources = Arc::new(Mutex::new(portal::NetworkResources::default()));
                     next = None;
                     crate::telemetry::context_changed(&app, crate::telemetry::Kind::SystemResumed);
                     if gate.automatic(active.is_some()) {
@@ -347,6 +359,7 @@ pub(crate) fn start_worker(app: AppHandle, shared: SharedStatus) -> Result<()> {
                 }
                 Ok(Event::NetworkChanged) => {
                     network_pending.store(false, Ordering::Release);
+                    resources = Arc::new(Mutex::new(portal::NetworkResources::default()));
                     if !gate.automatic(active.is_some()) { continue; }
                     // Coalesce changes while a replacement check is already queued.
                     if matches!(next, Some((at, Task::Check)) if at <= Instant::now()) { continue; }
@@ -359,6 +372,7 @@ pub(crate) fn start_worker(app: AppHandle, shared: SharedStatus) -> Result<()> {
                 Ok(Event::Save(value, reply)) => {
                     // Invalidate results from prior credentials before touching storage.
                     invalidate(&mut generation, &cancellation);
+                    resources = Arc::new(Mutex::new(portal::NetworkResources::default()));
                     gate.invalid = false;
                     crate::telemetry::credentials_changed(&app);
                     active = None;
@@ -389,6 +403,7 @@ pub(crate) fn start_worker(app: AppHandle, shared: SharedStatus) -> Result<()> {
                 }
                 Ok(Event::Clear(reply)) => {
                     invalidate(&mut generation, &cancellation);
+                    resources = Arc::new(Mutex::new(portal::NetworkResources::default()));
                     gate.invalid = false;
                     crate::telemetry::credentials_changed(&app);
                     active = None;
@@ -508,10 +523,10 @@ mod tests {
     }
     #[test]
     fn invalidate_cancels_inflight_and_rejects_old_result() {
-        let flag = Arc::new(AtomicBool::new(false));
+        let flag = Arc::new(Cancellation::new());
         let mut generation = 1;
         invalidate(&mut generation, &Some(flag.clone()));
-        assert!(flag.load(Ordering::Acquire));
+        assert!(flag.is_cancelled());
         assert!(!current_result(1, generation, false));
     }
     #[test]
