@@ -2,7 +2,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { normalizeTheme, readTheme, saveTheme, describeState, addHistory, HISTORY_LIMIT, keepaliveControls, filterHistory, diagnosticReport, countdownFrame } from "../dist/ui-state.js";
+import { normalizeTheme, readTheme, saveTheme, describeState, addHistory, HISTORY_LIMIT, keepaliveControls, filterHistory, diagnosticReport, countdownFrame, nextTaskFrame, shouldTickSchedule, updateProperty } from "../dist/ui-state.js";
 
 test("theme supports three modes and handles corrupt preferences", () => {
   for (const theme of ["system", "light", "dark"]) assert.equal(normalizeTheme(theme), theme);
@@ -93,4 +93,34 @@ test("countdown derives progress from scheduler snapshot, never from retry guess
   assert.equal(countdownFrame(null, "check", 0).label, "—");
   assert.equal(countdownFrame({kind:"retry",totalMs:10000,remainingMs:10000},"retry",0).fraction,1);
   assert.equal(countdownFrame({kind:"retry",totalMs:0,remainingMs:0},"retry",0).active,false);
+});
+
+test("one next-task display reflects backend schedule and hides idle progress", () => {
+  for (const kind of ["check", "retry", "login"]) {
+    const frame = nextTaskFrame({kind, totalMs:10000, remainingMs:5000},1000);
+    assert.equal(frame.kind, kind);
+    assert.equal(frame.label,"00:04");
+    assert.equal(frame.fraction,.4);
+    assert.equal(frame.active,true);
+    assert.equal(shouldTickSchedule(frame,true,"overview"),true);
+    assert.equal(shouldTickSchedule(frame,false,"overview"),false);
+    assert.equal(shouldTickSchedule(frame,true,"logs"),false);
+    const expired = nextTaskFrame({kind,totalMs:10000,remainingMs:5000},10000);
+    assert.equal(expired.hint,"等待后台执行");
+    assert.equal(shouldTickSchedule(expired,true,"overview"),false);
+  }
+  for (const schedule of [null, {kind:"unknown"}, {kind:"check",totalMs:0,remainingMs:0}]) {
+    const frame = nextTaskFrame(schedule,0);
+    assert.equal(frame.kind,"idle");
+    assert.equal(frame.active,false);
+    assert.equal(shouldTickSchedule(frame,true,"overview"),false);
+  }
+});
+test("unchanged UI properties do not trigger DOM writes", () => {
+  let writes = 0, value = "在线";
+  const el = {get textContent(){return value},set textContent(next){writes++;value=next}};
+  assert.equal(updateProperty(el,"textContent","在线"),false);
+  assert.equal(updateProperty(el,"textContent","离线"),true);
+  assert.equal(updateProperty(el,"textContent","离线"),false);
+  assert.equal(writes,1);
 });

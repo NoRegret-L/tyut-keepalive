@@ -15,6 +15,10 @@ REQUIRED_IDS = [
     "state", "account", "lastCheck", "lastLogin", "message",
     "setup", "reconnect", "reset", "autostart", "hide", "quit",
     "credentials", "accountInput", "passwordInput", "notice",
+    "nextTask", "nextTaskTitle", "nextTaskHint", "nextTaskTime", "nextTaskProgress",
+    "authCount", "outageCount", "onlineDuration", "statsDate", "storageStatus",
+    "pauseToggle", "historyList", "logFilter", "logKind", "logSearch",
+    "generateDiagnostic", "copyDiagnostic", "diagnosticText", "checkUpdate", "installUpdate",
 ]
 
 
@@ -87,6 +91,12 @@ def main():
         bare = re.findall(r'\bfrom\s+["\'](@tauri-apps/[^"\']+)["\']', js)
         if bare:
             errors.append(f"main.js 含未打包的裸模块导入：{bare}")
+        # Every literal DOM ID reference must resolve, including controls on hidden pages.
+        referenced = set(re.findall(r'\$\("([A-Za-z][A-Za-z0-9_-]*)"\)', js))
+        referenced.update(re.findall(r'setText\("([A-Za-z][A-Za-z0-9_-]*)"', js))
+        unresolved = sorted(referenced - set(checker.ids))
+        if unresolved:
+            errors.append(f"JS 引用了不存在的 DOM id：{unresolved}")
         if "window.__TAURI__" not in js:
             errors.append("main.js 未使用 window.__TAURI__ 全局 API")
     else:

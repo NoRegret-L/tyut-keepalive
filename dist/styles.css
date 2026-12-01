@@ -9,7 +9,8 @@
   --success: #166534; --success-bg: #e9f7ed;
   --warning: #92400e; --warning-bg: #fff5df;
   --danger: #b91c1c; --danger-bg: #fff0ef;
-  --shadow: 0 4px 18px #23375109; --radius: 14px;
+  --shadow: 0 2px 12px #23375108; --radius: 12px;
+  --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px;
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
@@ -41,13 +42,13 @@ button, select, input:not([type="checkbox"]) { min-height: 42px; border: 1px sol
 button { padding: 8px 15px; cursor: pointer; font-weight: 600; }
 button:hover:not(:disabled) { background: var(--surface-alt); border-color: var(--accent); }
 button:disabled, input:disabled { opacity: .55; cursor: not-allowed; }
-button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, summary:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
 button.primary:hover:not(:disabled) { filter: brightness(.93); background: var(--accent); }
 button.quiet { background: transparent; color: var(--muted); }
 button.danger { color: var(--danger); border-color: var(--danger); background: var(--surface); }
 button.danger:hover:not(:disabled) { background: var(--danger-bg); border-color: var(--danger); }
-h1, h2, h3, p { margin: 0; }
+h1, h2, h3, h4, p, dl, dd { margin: 0; }
 h1 { font-size: 1.17rem; letter-spacing: -.025em; }
 h2 { font-size: 1.1rem; }
 h3 { font-size: 1rem; }
@@ -130,18 +131,68 @@ select { padding: 7px 12px; max-width: 100%; }
 
 .app-brand-image { object-fit: contain; background: transparent; flex-shrink: 0; }
 
-#diagnosticText { display: block; width: 100%; max-width: 100%; resize: vertical; min-height: 7rem; padding: 10px; box-sizing: border-box; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 8px; font-family: ui-monospace, monospace; font-size: .78rem; }
+#diagnosticText { display: block; width: 100%; max-width: 100%; resize: vertical; min-height: 7rem; padding: 10px; box-sizing: border-box; color: var(--ink); background: var(--surface); border: 1px solid var(--border); border-radius: 8px; font-family: ui-monospace, monospace; font-size: .78rem; }
 #logCount { margin: 0; }
 
-.countdown-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
-.countdown-dial { text-align: center; display: grid; justify-items: center; gap: 8px; }
-.countdown-dial h3 { font-size: .9rem; }
-.dial-face { position: relative; width: min(100%, 132px); aspect-ratio: 1; }
-.dial-face svg { display: block; width: 100%; height: 100%; }
-.dial-track { stroke: var(--border); }
-.dial-progress { stroke: var(--success); }
-#retryDial .dial-progress { stroke: var(--warning); }
-.dial-center { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: center; align-items: center; }
-.dial-center strong { font-size: 1.45rem; font-variant-numeric: tabular-nums; line-height: 1.2; }
-.countdown-dial[data-active="false"] .dial-center strong { color: var(--muted); }
-@media (max-width: 440px) { .countdown-grid { gap: 8px; } .countdown-dial { padding: 10px; } .dial-center strong { font-size: 1.15rem; } }
+
+/* Compact dashboard: one scheduled task, one primary action group.
+   Use local tokens and native progress, no dynamic inline styles or CDN. */
+.app { max-width: 960px; padding: var(--space-3) var(--space-4); gap: var(--space-3); }
+.app-header { gap: var(--space-2); }
+.brand-icon { width: 36px; height: 36px; }
+.about-icon { width: 64px; height: 64px; }
+.navigation { padding: var(--space-1); }
+.navigation button { min-height: 34px; }
+main > section { gap: var(--space-2); }
+.overview-heading h2 { font-size: .95rem; }
+.hero { padding: var(--space-4); border-top: 3px solid var(--status); }
+.signal-icon { width: 44px; height: 44px; border-radius: 12px; }
+.signal-icon svg { width: 26px; height: 26px; }
+.status-head { gap: var(--space-3); }
+#state { font-size: 1.35rem; margin: 0 0 2px; }
+#message { line-height: 1.4; }
+.connection-details { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.65fr); align-items: center; gap: var(--space-3); margin-top: var(--space-3); border-top: 1px solid var(--border); padding-top: var(--space-3); }
+.account-line { display: grid; gap: var(--space-1); margin: 0; padding: 0; border: 0; }
+.account-line dd { overflow-wrap: anywhere; }
+.schedule { min-width: 0; padding: var(--space-2) var(--space-3); background: var(--surface-alt); border-radius: var(--space-2); --progress-color: var(--accent); }
+.schedule[data-kind="retry"] { --progress-color: var(--warning); }
+.schedule-heading { display: flex; justify-content: space-between; align-items: center; gap: var(--space-2); }
+.schedule-heading h4 { font-size: .85rem; }
+#nextTaskTime { font-size: 1.4rem; font-variant-numeric: tabular-nums; line-height: 1.15; white-space: nowrap; }
+.schedule[data-active="false"] #nextTaskTime { color: var(--muted); }
+#nextTaskProgress { display: block; width: 100%; height: 6px; margin: var(--space-2) 0 0; border: 0; border-radius: 99px; appearance: none; overflow: hidden; background: var(--border); color: var(--progress-color); accent-color: var(--progress-color); }
+#nextTaskProgress::-webkit-progress-bar { background: var(--border); border-radius: 99px; }
+#nextTaskProgress::-webkit-progress-value { background: var(--progress-color); border-radius: 99px; }
+#nextTaskProgress::-moz-progress-bar { background: var(--progress-color); border-radius: 99px; }
+.overview-actions { grid-template-columns: 1fr 1fr auto; margin-top: var(--space-3); }
+.summary-card { padding: var(--space-3) var(--space-4); }
+.summary-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-2); margin: var(--space-2) 0; }
+.summary-metrics > div { min-width: 0; padding: var(--space-2); background: var(--surface-alt); border-radius: var(--space-2); }
+.summary-metrics dt, .detail-list dt { color: var(--muted); font-size: .82rem; }
+.summary-metrics dd { font-size: 1.2rem; font-weight: 650; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.connection-history { margin-top: var(--space-2); border-top: 1px solid var(--border); padding-top: var(--space-2); }
+.connection-history summary { color: var(--muted); cursor: pointer; font-size: .86rem; min-height: 26px; }
+.detail-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2); margin: var(--space-2) 0; }
+.detail-list dd { font-variant-numeric: tabular-nums; }
+.log-filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2) var(--space-3); margin: var(--space-3) 0; }
+#page-logs .log-filters .field { margin: 0; max-width: none; min-width: 0; }
+.log-filters .field:last-child { grid-column: 1 / -1; }
+.log-toolbar { align-items: center; grid-template-columns: minmax(0, 1fr) auto; }
+.history-list li { grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: var(--space-1) var(--space-2); }
+.history-list time { grid-column: 2; grid-row: 1; }
+.history-list strong { grid-column: 1; grid-row: 1; min-width: 0; overflow-wrap: anywhere; }
+.history-list span { grid-column: 1 / -1; }
+.history-list span:empty { display: none; }
+.app-footer { padding-top: var(--space-2); }
+@media (max-width: 440px) {
+  .app { padding: var(--space-3); gap: var(--space-2); }
+  .hero, .summary-card { padding: var(--space-3); }
+  .connection-details { grid-template-columns: minmax(0, 1fr); }
+  .account-line { display: flex; justify-content: space-between; }
+  .overview-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .overview-actions #setup { grid-column: 1 / -1; }
+  .summary-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .summary-metrics > div:last-child { grid-column: 1 / -1; }
+  .detail-list, .log-filters, .history-list li { grid-template-columns: minmax(0, 1fr); }
+  .history-list time { grid-column: 1; grid-row: 2; }
+}
