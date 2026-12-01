@@ -204,11 +204,14 @@ mod tests {
         wrong[1] = b'b';
         assert_eq!(direct_answer_ttl(&dns, &wrong), None);
         let end = dns.len();
-        dns[end - 14] = 0xc0;
-        dns[end - 13] = 0x0d;
+        dns[end - 15] = 0x0d; // second answer owner pointer
         assert_eq!(direct_answer_ttl(&dns, &question), None);
-        dns[end - 13] = 0x0c;
-        dns[end - 8] = 0x80;
+        dns[end - 15] = 0x0c;
+        assert_eq!(direct_answer_ttl(&dns, &question), Some(Duration::from_secs(10)));
+        dns[end - 10] = 0x80; // second answer TTL high bit
+        assert_eq!(direct_answer_ttl(&dns, &question), None);
+        dns[end - 10] = 0;
+        dns[end - 7] = 0; // second answer TTL zero
         assert_eq!(direct_answer_ttl(&dns, &question), None);
     }
 
