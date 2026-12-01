@@ -5,9 +5,38 @@ on:
       os:
         required: true
         type: string
+      development_fast:
+        description: Separate Linux static checks and combine macOS native checks for development CI
+        required: false
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
+  # Static checks require neither Rust nor native WebView libraries. Run them
+  # immediately on Linux; retain the same cross-OS checks on Windows/macOS.
+  fast:
+    if: inputs.development_fast && startsWith(inputs.os, 'ubuntu-')
+    runs-on: ${{ inputs.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+      - name: Check frontend
+        run: |
+          npm run check:html
+          node --check dist/main.js
+          node --check dist/ui-state.js
+          node --test scripts/test_ui.mjs
+          python scripts/check_security.py
+          python scripts/check_glib_backport.py
+          python scripts/test_release_checks.py
   unit:
     runs-on: ${{ inputs.os }}
     steps:
@@ -28,9 +57,11 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
-          shared-key: platform-unit
+          # Keep the combined debug/release cache distinct from single-profile caches.
+          shared-key: ${{ inputs.development_fast && startsWith(inputs.os, 'macos-') && 'platform-macos-combined' || 'platform-unit' }}
           cache-bin: false
       - name: Check frontend
+        if: ${{ !inputs.development_fast || !startsWith(inputs.os, 'ubuntu-') }}
         run: |
           npm run check:html
           node --check dist/main.js
@@ -43,6 +74,14 @@ jobs:
         run: cargo metadata --manifest-path src-tauri/Cargo.toml --format-version 1 --locked > cargo-metadata.json
       - name: Rust unit tests
         run: cargo test --manifest-path src-tauri/Cargo.toml --locked
+      # In development only, use one macOS runner for both native profiles.
+      # The actual link check is still mandatory, not replaced by cargo check.
+      - name: Link macOS release binary (detect missing native symbols)
+        if: inputs.development_fast && runner.os == 'macOS'
+        run: cargo build --manifest-path src-tauri/Cargo.toml --release --locked --bin tyut-keepalive
+      - name: Compile macOS release configuration
+        if: inputs.development_fast && runner.os == 'macOS'
+        run: cargo check --manifest-path src-tauri/Cargo.toml --release --locked
       - name: Save resolved lockfile
         if: always() && runner.os == 'Linux'
         uses: actions/upload-artifact@v4
@@ -51,6 +90,7 @@ jobs:
           path: src-tauri/Cargo.lock
           if-no-files-found: error
   release_checks:
+    if: ${{ !inputs.development_fast || !startsWith(inputs.os, 'macos-') }}
     runs-on: ${{ inputs.os }}
     steps:
       - uses: actions/checkout@v4
@@ -114,12 +154,14 @@ jobs:
   # Every applicable lane must succeed; skipped/cancelled/failing lanes fail closed.
   test:
     if: ${{ always() }}
-    needs: [unit, release_checks, audit]
+    needs: [fast, unit, release_checks, audit]
     runs-on: ubuntu-latest
     permissions: {}
     steps:
       - name: Require all applicable platform checks
         env:
+          FAST: ${{ needs.fast.result }}
+          DEVELOPMENT_FAST: ${{ inputs.development_fast }}
           UNIT: ${{ needs.unit.result }}
           RELEASE: ${{ needs.release_checks.result }}
           AUDIT: ${{ needs.audit.result }}
@@ -127,7 +169,16 @@ jobs:
         run: |
           set -euo pipefail
           test "$UNIT" = success
-          test "$RELEASE" = success
+          if [[ "$DEVELOPMENT_FAST" == true && "$PLATFORM" == macos-* ]]; then
+            test "$RELEASE" = skipped
+          else
+            test "$RELEASE" = success
+          fi
+          if [[ "$DEVELOPMENT_FAST" == true && "$PLATFORM" == ubuntu-* ]]; then
+            test "$FAST" = success
+          else
+            test "$FAST" = skipped
+          fi
           if [[ "$PLATFORM" == ubuntu-* ]]; then
             test "$AUDIT" = success
           else
