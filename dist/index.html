@@ -25,7 +25,7 @@
     </nav>
     <main id="mainContent">
       <section id="page-overview" aria-labelledby="overviewTitle">
-        <div class="section-heading"><h2 id="overviewTitle">连接概览</h2><span class="muted">实时状态</span></div>
+        <div class="section-heading overview-heading"><h2 id="overviewTitle">连接概览</h2><span class="muted">后台状态</span></div>
         <article class="card hero" id="connectionCard" data-tone="neutral">
           <div class="status-head">
             <div class="signal-icon" aria-hidden="true">
@@ -38,51 +38,46 @@
             </div>
             <span class="status-indicator" aria-hidden="true"></span>
           </div>
-          <dl class="account-line"><dt>登录账号</dt><dd id="account">—</dd></dl>
+          <div class="connection-details">
+            <dl class="account-line"><dt>登录账号</dt><dd id="account">—</dd></dl>
+            <div class="schedule" id="nextTask" data-active="false" data-kind="idle">
+              <div class="schedule-heading">
+                <div><h4 id="nextTaskTitle">暂无计划任务</h4><span class="muted" id="nextTaskHint">等待后台状态</span></div>
+                <strong id="nextTaskTime">—</strong>
+              </div>
+              <progress id="nextTaskProgress" max="1" value="0" aria-labelledby="nextTaskTitle" hidden></progress>
+            </div>
+          </div>
+          <div class="actions overview-actions">
+            <button id="reconnect" class="primary" type="button" disabled>立即重连</button>
+            <button id="pauseToggle" type="button" disabled>暂停保活</button>
+            <button id="setup" class="quiet" type="button">连接设置</button>
+          </div>
         </article>
-        <div class="countdown-grid">
-          <article class="card countdown-dial" id="checkDial" data-active="false">
-            <h3>下次网络检测</h3>
-            <div class="dial-face">
-              <svg viewBox="0 0 120 120" aria-hidden="true">
-                <circle class="dial-track" cx="60" cy="60" r="51" fill="none" stroke-width="9" />
-                <circle class="dial-progress" id="checkRing" cx="60" cy="60" r="51" fill="none" stroke-width="9" stroke-linecap="round" pathLength="100" stroke-dasharray="0 100" transform="rotate(-90 60 60)" />
-              </svg>
-              <div class="dial-center"><strong id="checkTime">—</strong><span class="muted" id="checkHint">待机</span></div>
-            </div>
-          </article>
-          <article class="card countdown-dial" id="retryDial" data-active="false">
-            <h3>断线重试</h3>
-            <div class="dial-face">
-              <svg viewBox="0 0 120 120" aria-hidden="true">
-                <circle class="dial-track" cx="60" cy="60" r="51" fill="none" stroke-width="9" />
-                <circle class="dial-progress" id="retryRing" cx="60" cy="60" r="51" fill="none" stroke-width="9" stroke-linecap="round" pathLength="100" stroke-dasharray="0 100" transform="rotate(-90 60 60)" />
-              </svg>
-              <div class="dial-center"><strong id="retryTime">—</strong><span class="muted" id="retryHint">待机</span></div>
-            </div>
-          </article>
-        </div>
-        <div class="metrics">
-          <article class="card metric"><h3>最近网络检查</h3><p id="lastCheck">—</p><span class="muted">后台实际检测时间</span></article>
-          <article class="card metric"><h3>最近认证成功</h3><p id="lastLogin">—</p><span class="muted">最近成功认证记录</span></article>
-        </div>
-        <div class="metrics">
-          <article class="card metric"><h3>本地日期内认证确认</h3><p id="authCount">—</p><span class="muted">认证接口确认成功或已在线</span></article>
-          <article class="card metric"><h3>本地日期内观测中断</h3><p id="outageCount">—</p><span class="muted">已在线到检测失败的转换</span></article>
-          <article class="card metric"><h3>本次观测在线时长</h3><p id="onlineDuration">—</p><span class="muted">截至最近刷新，非学校会话时长</span></article>
-          <article class="card metric"><h3>统计日期</h3><p id="statsDate">—</p><span id="storageStatus" class="muted">等待后台记录</span></article>
-        </div>
-        <div class="actions">
-          <button id="reconnect" class="primary" type="button" disabled>立即重连</button>
-          <button id="pauseToggle" type="button" disabled>暂停保活</button>
-          <button id="setup" type="button">连接设置</button>
-        </div>
-        <p class="footnote">暂停仅影响本次运行，不主动注销网络；隐藏窗口不会停止后台服务。休眠或网络变化后先重新检查，暂停状态不会被自动解除。</p>
+        <article class="card summary-card" aria-labelledby="summaryTitle">
+          <div class="section-heading"><h3 id="summaryTitle">运行统计</h3><span class="muted" id="statsDate">—</span></div>
+          <dl class="summary-metrics">
+            <div><dt>认证确认</dt><dd id="authCount">—</dd></div>
+            <div><dt>观测中断</dt><dd id="outageCount">—</dd></div>
+            <div><dt>观测在线时长</dt><dd id="onlineDuration">—</dd></div>
+          </dl>
+          <p class="muted" id="statsHint">当天认证与中断计数；在线时长截至最近刷新，并非学校会话时长。</p>
+          <details class="connection-history">
+            <summary>最近检测与存储详情</summary>
+            <dl class="detail-list">
+              <div><dt>最近网络检查</dt><dd id="lastCheck">—</dd></div>
+              <div><dt>最近认证成功</dt><dd id="lastLogin">—</dd></div>
+            </dl>
+            <p id="storageStatus" class="muted">等待后台记录</p>
+          </details>
+        </article>
+        <p class="footnote">隐藏窗口后仍在后台运行；暂停不注销网络，休眠唤醒不会自动解除暂停。</p>
       </section>
       <section id="page-logs" aria-labelledby="logsTitle" hidden>
         <div class="section-heading"><h2 id="logsTitle">运行记录</h2><button id="refreshHistory" class="quiet" type="button">刷新记录</button></div>
         <div class="card">
           <p class="muted">显示最近 200 条本地持久化状态与认证事件。日志轮转保留有限历史，不包含账号或密码。</p>
+          <div class="log-filters">
           <label class="field">筛选状态
             <select id="logFilter"><option value="all">全部</option><option value="success">在线</option><option value="warning">等待与异常</option><option value="danger">错误</option><option value="neutral">其他</option><option value="active">检查与认证</option></select>
           </label>
@@ -90,7 +85,8 @@
             <select id="logKind"><option value="all">全部事件</option><option value="auth-confirmed">认证确认</option><option value="connection-lost">连接中断</option><option value="connection-restored">连接恢复</option><option value="network-changed">网络变化</option><option value="system-suspended">系统休眠</option><option value="system-resumed">系统唤醒</option><option value="invalid-credentials">密码错误</option><option value="credential-error">凭据存储异常</option><option value="paused">暂停保活</option></select>
           </label>
           <label class="field">搜索运行记录<input id="logSearch" type="search" placeholder="输入事件名称或日期" /></label>
-          <div class="actions"><p id="logCount" class="muted" role="status" aria-live="polite">尚未读取记录</p><button id="resetLogFilters" class="quiet" type="button">重置筛选</button></div>
+          </div>
+          <div class="actions log-toolbar"><p id="logCount" class="muted" role="status" aria-live="polite">尚未读取记录</p><button id="resetLogFilters" class="quiet" type="button">重置筛选</button></div>
           <p id="historyEmpty" class="empty">暂无状态事件</p>
           <ol id="historyList" class="history-list" aria-label="最近状态事件"></ol>
         </div>
@@ -143,7 +139,7 @@
           <h3>TYUT Keepalive</h3><p id="appVersion" class="muted">开发版本</p>
           <p>校园网自动认证与后台保活工具。</p>
           <p class="muted">Rust · Tauri 2 · 原生桌面窗口</p>
-          <p class="muted">项目仓库：Code-famer-horse/tyut-keepalive</p>
+          <p class="muted">项目仓库：NoRegret-L/tyut-keepalive</p>
           <p id="updateStatus" role="status" aria-live="polite" class="muted">正在读取更新配置</p>
           <p id="updateNotes" class="muted" hidden></p>
           <div class="actions">

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 
-import { normalizeTheme, readTheme, saveTheme, describeState, keepaliveControls, filterHistory, diagnosticReport, countdownFrame } from "./ui-state.js";
+import { normalizeTheme, readTheme, saveTheme, describeState, keepaliveControls, filterHistory, diagnosticReport, nextTaskFrame, shouldTickSchedule, updateProperty } from "./ui-state.js";
 const $ = id => document.getElementById(id);
 const pages = ["overview", "logs", "settings", "about"];
 const controls = ["reconnect", "saveCredentials", "reset", "autostart", "hide", "quit"];
@@ -14,24 +14,33 @@ let pendingUpdate = null;
 let currentStatus = null;
 let scheduleReceivedAt = 0;
 let countdownTimer = null;
-function paintCountdowns() {
-  const elapsed = performance.now() - scheduleReceivedAt;
-  for (const kind of ["check", "retry"]) {
-    const frame = countdownFrame(currentStatus?.schedule, kind, elapsed);
-    $(kind + "Ring").setAttribute("stroke-dasharray", (frame.fraction * 100) + " 100");
-    $(kind + "Time").textContent = frame.label;
-    $(kind + "Dial").dataset.active = String(frame.active);
-    $(kind + "Hint").textContent = frame.active
-      ? (frame.seconds === 0 ? "等待后台执行" : "剩余时间")
-      : "待机";
-  }
-}
-function syncCountdownTimer() {
+let currentPage = "overview";
+const setText = (id, value) => updateProperty($(id), "textContent", String(value));
+function stopCountdownTimer() {
   if (countdownTimer !== null) clearInterval(countdownTimer);
   countdownTimer = null;
-  paintCountdowns();
-  if (!document.hidden && currentStatus?.schedule) {
-    countdownTimer = setInterval(paintCountdowns, 1000);
+}
+function paintCountdown() {
+  if (document.hidden || currentPage !== "overview") {
+    stopCountdownTimer();
+    return;
+  }
+  const frame = nextTaskFrame(currentStatus?.schedule, performance.now() - scheduleReceivedAt);
+  setText("nextTaskTitle", frame.title);
+  setText("nextTaskHint", frame.hint);
+  setText("nextTaskTime", frame.label);
+  updateProperty($("nextTask").dataset, "kind", frame.kind);
+  updateProperty($("nextTask").dataset, "active", String(frame.active));
+  updateProperty($("nextTaskProgress"), "hidden", !frame.active);
+  updateProperty($("nextTaskProgress"), "value", frame.fraction);
+  if (!shouldTickSchedule(frame, !document.hidden, currentPage)) stopCountdownTimer();
+}
+function syncCountdownTimer() {
+  stopCountdownTimer();
+  paintCountdown();
+  const frame = nextTaskFrame(currentStatus?.schedule, performance.now() - scheduleReceivedAt);
+  if (shouldTickSchedule(frame, !document.hidden, currentPage)) {
+    countdownTimer = setInterval(paintCountdown, 1000);
   }
 }
 
@@ -50,11 +59,14 @@ function notice(message, error = false) {
 }
 function setPage(page) {
   if (!pages.includes(page)) return;
+  currentPage = page;
   for (const name of pages) $("page-" + name).hidden = name !== page;
   for (const button of document.querySelectorAll("[data-page]")) {
     if (button.dataset.page === page) button.setAttribute("aria-current", "page");
     else button.removeAttribute("aria-current");
   }
+  if (page === "overview") paintStatus();
+  else stopCountdownTimer();
   if (page === "logs") { renderHistory(); if (ready) refreshTelemetry(); }
 }
 for (const button of document.querySelectorAll("[data-page]")) {
@@ -85,22 +97,27 @@ function updateControls() {
   $("installUpdate").disabled = !ready || busy || updateBusy || !updatesEnabled || !pendingUpdate;
   const policy = keepaliveControls(currentStatus);
   $("pauseToggle").disabled = !ready || busy || updateBusy || !currentStatus;
-  $("pauseToggle").textContent = policy.paused ? "恢复保活" : "暂停保活";
+  setText("pauseToggle", policy.paused ? "恢复保活" : "暂停保活");
   $("reconnect").disabled = !ready || busy || updateBusy || !policy.reconnect;
+}
+function paintStatus() {
+  if (!currentStatus || document.hidden || currentPage !== "overview") return;
+  const status = currentStatus;
+  const [label, tone] = describeState(status.state);
+  updateProperty($("connectionCard").dataset, "tone", tone);
+  setText("state", label);
+  setText("account", status.account || "未配置");
+  setText("lastCheck", status.lastCheck || "—");
+  setText("lastLogin", status.lastLogin || "—");
+  setText("message", status.message || "—");
+  syncCountdownTimer();
 }
 function render(status) {
   if (!status || typeof status !== "object") return;
   currentStatus = status;
   scheduleReceivedAt = performance.now();
-  syncCountdownTimer();
-  const [label, tone] = describeState(status.state);
-  $("connectionCard").dataset.tone = tone;
-  $("state").textContent = label;
-  $("account").textContent = status.account || "未配置";
-  $("lastCheck").textContent = status.lastCheck || "—";
-  $("lastLogin").textContent = status.lastLogin || "—";
-  $("message").textContent = status.message || "—";
-  updateControls();
+  paintStatus();
+  if (!document.hidden) updateControls();
 }
 function renderHistory() {
   const entries = filterHistory(history, $("logFilter").value, $("logKind").value, $("logSearch").value);
@@ -153,11 +170,11 @@ async function refreshTelemetry() {
   try {
     const data = await invoke("get_telemetry");
     if (revision !== telemetryRevision) return;
-    $("authCount").textContent = String(data.daily.authConfirmed);
-    $("outageCount").textContent = String(data.daily.interruptions);
-    $("onlineDuration").textContent = duration(data.observedOnlineSeconds);
-    $("statsDate").textContent = data.daily.date;
-    $("storageStatus").textContent = data.persistenceOk ? "日志已启用本地持久化" : "日志存储异常，统计可能不完整";
+    setText("authCount", data.daily.authConfirmed);
+    setText("outageCount", data.daily.interruptions);
+    setText("onlineDuration", duration(data.observedOnlineSeconds));
+    setText("statsDate", data.daily.date);
+    setText("storageStatus", data.persistenceOk ? "日志已启用本地持久化" : "日志存储异常，统计可能不完整");
     $("notifications").checked = data.notificationsEnabled;
     telemetryKnown = true;
     history = data.rows.map(row => {
@@ -345,12 +362,12 @@ async function initUpdates() {
 }
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) {
-    if (countdownTimer !== null) clearInterval(countdownTimer);
-    countdownTimer = null;
+    stopCountdownTimer();
   } else {
     // A new backend snapshot is authoritative after sleep or a hidden window.
     if (currentStatus) currentStatus = { ...currentStatus, schedule: null };
-    syncCountdownTimer();
+    paintStatus();
+    updateControls();
     refresh();
   }
 });

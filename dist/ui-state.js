@@ -98,3 +98,26 @@ export function countdownFrame(schedule, kind, elapsedMs) {
   const label = String(Math.floor(seconds / 60)).padStart(2, "0") + ":" + String(seconds % 60).padStart(2, "0");
   return { active: true, seconds, fraction: remaining / schedule.totalMs, label };
 }
+
+/** Exactly one backend task is scheduled. UI never starts a network operation. */
+export function nextTaskFrame(schedule, elapsedMs) {
+  const kind = schedule?.kind;
+  if (kind !== "check" && kind !== "retry" && kind !== "login") {
+    return { kind: "idle", title: "暂无计划任务", hint: "等待后台状态", active: false, seconds: 0, fraction: 0, label: "—" };
+  }
+  const frame = countdownFrame(schedule, kind, elapsedMs);
+  if (!frame.active) return nextTaskFrame(null, 0);
+  const title = kind === "check" ? "下次网络检测" : kind === "retry" ? "下次恢复检查" : "下次认证";
+  return { ...frame, kind, title, hint: frame.seconds === 0 ? "等待后台执行" : "剩余时间" };
+}
+
+export function shouldTickSchedule(frame, visible, page) {
+  return visible && page === "overview" && frame.active && frame.seconds > 0;
+}
+
+/** Avoid repeated writes to text nodes, dataset or native control properties. */
+export function updateProperty(element, name, value) {
+  if (element[name] === value) return false;
+  element[name] = value;
+  return true;
+}
