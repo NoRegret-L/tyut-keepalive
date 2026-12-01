@@ -1,8 +1,8 @@
 {
-  "basis": "PR #7 run 46003276461 artifact 15198353949; conditional approval reported for NoRegret-L and Code-famer-horse; v0.6.0 reuses only identical locked third-party package identities. Application MPL-2.0 per PR #8. Distribution acceptance remains pending.",
+  "basis": "PR #7 run 46003276461 artifact 15198353949; conditional approval reported for NoRegret-L and Code-famer-horse; v0.6.0/v0.7.0 reuse only identical locked third-party package identities. Application MPL-2.0 per PR #8. Distribution acceptance remains pending.",
   "application": {
     "name": "tyut-keepalive",
-    "version": "0.6.0",
+    "version": "0.7.0",
     "license": "MPL-2.0"
   },
   "packages": [
