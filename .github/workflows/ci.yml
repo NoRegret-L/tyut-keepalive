@@ -20,3 +20,4 @@ jobs:
     uses: ./.github/workflows/platform-checks.yml
     with:
       os: ${{ matrix.os }}
+      development_fast: true
