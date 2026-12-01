@@ -1,0 +1,80 @@
+name: Archive retired branches
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/archive-retired-branches.yml']
+permissions:
+  contents: read
+concurrency:
+  group: retired-branches-cleanup
+  cancel-in-progress: false
+jobs:
+  cleanup:
+    if: github.repository == 'NoRegret-L/tyut-keepalive' && github.actor == 'NoRegret-L' && github.triggering_actor == 'NoRegret-L' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: NoRegret-L/tyut-keepalive
+    steps:
+      - name: Validate all branch heads, preserve preview history, delete retired refs
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json, subprocess
+          repo = "NoRegret-L/tyut-keepalive"
+          branches = {
+              "develop/v0.6.0": "0a4d09b65542a485d21c856750443a96defb54e6",
+              "feat/v0.7.0-signed-updater": "3b2ab8b20e67785bb91758a464d3b5231bc40fa1",
+              "perf/v0.6.0-network-resources": "d219abfc0bb630502b4ddd672346a5699eb51708",
+              "preview/v0.7.0-windows-signed": "47c94d7b540e0d0a355bea4e1098a7275aafadf5",
+              "release/v0.6.0-manual-installers": "feaf04d8f611b189229f8872bfe8fb2cf3c11a74",
+              "release/v0.6.0-promotion": "eba56eac6b67ca242e5c0e6ca684bf44ce58a370",
+              "ui/v0.6.0-compact-dashboard": "c45e56baf9f2457a02a63fced3a8e1f87ff84797",
+          }
+          preview = "preview/v0.7.0-windows-signed"
+          archive = "archive/windows-v0.7.0-signed-preview"
+          def api(path, *args):
+              out = subprocess.check_output(["gh", "api", f"repos/{repo}/{path}", *args], text=True)
+              return json.loads(out) if out.strip() else None
+          def refs():
+              return {b["name"]: b for b in api("branches?per_page=100")}
+          current = refs()
+          assert "main" in current and set(current) <= set(branches) | {"main"}, "Unexpected branch; no mutation"
+          assert not api("pulls?state=open&per_page=100"), "Open PR; no mutation"
+          release = api("releases/latest")
+          assert release["tag_name"] == "v0.7.0" and not release["draft"]
+          main = current["main"]["commit"]["sha"]
+          for name, sha in branches.items():
+              if name not in current:
+                  continue
+              assert current[name]["commit"]["sha"] == sha and not current[name]["protected"], name
+              c = api(f"compare/{main}...{sha}")
+              if name == preview:
+                  assert c["ahead_by"] == 1 and {f["filename"] for f in c["files"]} == {
+                      ".github/workflows/windows-v070-preview.yml", "docs/v0.7.0-windows-preview.md"
+                  }, "Unexpected unique preview changes"
+              else:
+                  assert c["ahead_by"] == 0, f"{name} contains unmerged work"
+          # Keep the only unique historical commit reachable without merging obsolete CI.
+          existing = api(f"git/matching-refs/tags/{archive}")
+          if not existing:
+              api("git/refs", "--method", "POST", "-f", f"ref=refs/tags/{archive}", "-f", f"sha={branches[preview]}")
+          assert api(f"git/ref/tags/{archive}")["object"]["sha"] == branches[preview]
+          # Revalidate each ref immediately before deletion. Never delete main, release tags or assets.
+          for name, sha in branches.items():
+              now = refs()
+              if name not in now:
+                  continue
+              assert now["main"]["commit"]["sha"] == main, "main advanced; stop"
+              assert now[name]["commit"]["sha"] == sha and not now[name]["protected"], name
+              assert not api("pulls?state=open&per_page=100"), "Open PR; stop"
+              api(f"git/refs/heads/{name}", "--method", "DELETE")
+              print("Removed", name, sha)
+          assert set(refs()) == {"main"}
+          print("Only main remains; preview preserved under refs/tags/" + archive)
+          PY
