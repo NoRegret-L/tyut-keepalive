@@ -13,7 +13,8 @@ permissions:
   contents: read
 concurrency:
   group: updater-native-e2e-${{ github.ref }}
-  cancel-in-progress: true
+  # Preserve evidence from already-running platforms instead of cancelling them.
+  cancel-in-progress: false
 jobs:
   native:
     if: github.repository == 'NoRegret-L/tyut-keepalive' && (github.ref == 'refs/heads/feat/v0.7.0-signed-updater' || github.ref == 'refs/heads/main') && github.actor == 'NoRegret-L' && github.triggering_actor == 'NoRegret-L'

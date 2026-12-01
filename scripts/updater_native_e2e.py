@@ -55,13 +55,57 @@ def configure(version, config, original_manifest, original_lock):
     (root / "Cargo.toml").write_text(manifest, encoding="utf-8")
     (root / "Cargo.lock").write_text(lock, encoding="utf-8")
 
+def bundle_linux(args, version, env, bundle_dir):
+    # Compile once; retry only the bundler, and only for an observed upstream
+    # strip failure. --verbose exposes linuxdeploy's otherwise hidden stderr.
+    npm("run", "tauri", "--", "build", "--target", args.target, "--no-bundle",
+        "--", "--locked", env=env)
+    cmd = ["npm", "run", "tauri", "--", "bundle", "--target", args.target,
+           "--bundles", "appimage", "--verbose"]
+    evidence = Path(env["TYUT_REHEARSAL_EVIDENCE"])
+    def run_bundle(label, bundle_env):
+        log = evidence / f"linux-bundle-{version}-{label}.log"
+        # The rehearsal uses only temporary credentials; redact even those.
+        sensitive = [bundle_env["TAURI_SIGNING_PRIVATE_KEY_PASSWORD"],
+                     Path(bundle_env["TAURI_SIGNING_PRIVATE_KEY"]).read_text(encoding="ascii").strip()]
+        lines = []
+        with subprocess.Popen(cmd, env=bundle_env, stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT, text=True,
+                              encoding="utf-8", errors="replace") as proc, log.open("w", encoding="utf-8") as out:
+            for line in proc.stdout:
+                for secret in sensitive:
+                    if secret:
+                        line = line.replace(secret, "[REDACTED]")
+                out.write(line)
+                out.flush()
+                print(line, end="", flush=True)
+                lines.append(re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", line))
+            status = proc.wait()
+        return status, "".join(lines)
+    status, output = run_bundle("initial", env)
+    if status == 0:
+        return
+    if "Strip call failed" not in output or ".relr.dyn" not in output:
+        raise RuntimeError("linuxdeploy failed without confirmed RELR strip error; see bundle log")
+    # Tauri upstream #14796: old linuxdeploy strip cannot handle RELR.
+    # This workaround is isolated to rehearsal artifacts; signatures are still required.
+    print("Confirmed upstream RELR strip incompatibility; retry bundling only with NO_STRIP=true", flush=True)
+    if bundle_dir.exists():
+        shutil.rmtree(bundle_dir)
+    retry = dict(env, NO_STRIP="true")
+    status, _ = run_bundle("no-strip", retry)
+    require(status == 0, "linuxdeploy no-strip retry failed; see bundle log")
+
 def build(args, config, version, original_manifest, original_lock, env, dest):
     configure(version, config, original_manifest, original_lock)
     bundle_dir = Path("src-tauri/target") / args.target / "release/bundle"
     if bundle_dir.exists():
         shutil.rmtree(bundle_dir)
-    npm("run", "tauri", "--", "build", "--target", args.target,
-        "--bundles", args.bundle, "--", "--locked", env=env)
+    if args.bundle == "appimage":
+        bundle_linux(args, version, env, bundle_dir)
+    else:
+        npm("run", "tauri", "--", "build", "--target", args.target,
+            "--bundles", args.bundle, "--", "--locked", env=env)
     suffix = {"msi": ".msi", "app": ".app.tar.gz", "appimage": ".AppImage"}[args.bundle]
     signature = one(bundle_dir.rglob("*" + suffix + ".sig"))
     payload = signature.with_name(signature.name.removesuffix(".sig"))
