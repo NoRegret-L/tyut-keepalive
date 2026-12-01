@@ -55,6 +55,9 @@ fn scenario(version: &str, key: &str, signature: &str, payload: &'static [u8], e
                     Err(e) => panic!("fixture accept: {e}"),
                 }
             };
+            // Accepted sockets may inherit the listener's nonblocking mode.
+            // Normalize the stream before performing bounded blocking I/O.
+            stream.set_nonblocking(false).unwrap();
             stream.set_read_timeout(Some(LIMIT)).unwrap();
             stream.set_write_timeout(Some(LIMIT)).unwrap();
             let mut reader = BufReader::new(&mut stream);
