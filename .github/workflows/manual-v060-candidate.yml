@@ -1,0 +1,268 @@
+name: Build v0.6.0 manual release candidate
+on:
+  push:
+    branches: [release/v0.6.0-manual-installers]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: manual-v060-candidate
+  cancel-in-progress: false
+env:
+  SOURCE_SHA: ${{ github.sha }}
+  APPIMAGE_EXTRACT_AND_RUN: '1'
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-15, ubuntu-latest]
+    uses: ./.github/workflows/platform-checks.yml
+    with:
+      os: ${{ matrix.os }}
+  notices:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83
+        with:
+          tool: cargo-about@0.9.3
+          checksum: true
+          fallback: none
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83
+        with:
+          tool: cargo-deny@0.22.1
+          checksum: true
+          fallback: none
+      - name: Generate exact-source notices with existing governance scripts
+        shell: bash
+        run: |
+          set -euo pipefail
+          python scripts/check_security.py
+          python scripts/test_license_report.py
+          cargo deny --manifest-path src-tauri/Cargo.toml --config src-tauri/deny.toml --locked check licenses
+          output="$RUNNER_TEMP/dependency-evidence"
+          scratch="$RUNNER_TEMP/notice-checkout"
+          python scripts/dependency_inventory.py --output "$output"
+          mkdir "$scratch"
+          git archive HEAD | tar -x -C "$scratch"
+          python scripts/prepare_notice_inventory.py --checkout "$scratch"
+          cargo about generate --locked --fail --format json --manifest-path "$scratch/src-tauri/Cargo.toml" --config "$PWD/src-tauri/about.toml" --output-file "$output/cargo-about.json"
+          cmp src-tauri/Cargo.lock "$scratch/src-tauri/Cargo.lock"
+          npm ci --omit=dev --ignore-scripts
+          python scripts/stage_license_notices.py --evidence "$output"
+          git diff --exit-code
+      - uses: actions/upload-artifact@v4
+        with:
+          name: manual-release-notices
+          path: ${{ runner.temp }}/dependency-evidence/bundle-resources/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: manual-dependency-evidence
+          path: |
+            ${{ runner.temp }}/dependency-evidence/
+            !${{ runner.temp }}/dependency-evidence/bundle-resources/**
+          if-no-files-found: error
+  bundle:
+    needs: notices
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform: windows
+            arch: x64
+            target: x86_64-pc-windows-msvc
+            bundles: msi
+            extensions: msi
+          - os: macos-15
+            platform: macos
+            arch: universal
+            target: universal-apple-darwin
+            bundles: app,dmg
+            extensions: dmg
+          - os: ubuntu-latest
+            platform: linux
+            arch: x64
+            target: x86_64-unknown-linux-gnu
+            bundles: deb,appimage
+            extensions: deb,AppImage
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          persist-credentials: false
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.platform == 'macos' && 'aarch64-apple-darwin,x86_64-apple-darwin' || matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          shared-key: platform-release
+          cache-bin: false
+          save-if: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: manual-release-notices
+          path: src-tauri/license-evidence
+      - name: Verify production identity and notice resources
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm ci
+          npm run check:html
+          python scripts/check_security.py
+          python - <<'PY'
+          import json, hashlib, pathlib, os, tomllib
+          root = pathlib.Path("src-tauri")
+          cfg = json.loads((root / "tauri.conf.json").read_text(encoding="utf-8"))
+          assert cfg["version"] == "0.6.0" and cfg["identifier"] == "com.tyut.keepalive"
+          assert cfg["bundle"]["createUpdaterArtifacts"] is False
+          assert cfg["plugins"]["updater"]["pubkey"] == ""
+          assert json.loads(pathlib.Path("package.json").read_text(encoding="utf-8"))["version"] == cfg["version"]
+          assert tomllib.loads((root / "Cargo.toml").read_text(encoding="utf-8"))["package"]["version"] == cfg["version"]
+          folder = root / "license-evidence"
+          assert json.loads((folder / "SOURCE-ACCESS.json").read_text(encoding="utf-8"))["commit"] == os.environ["SOURCE_SHA"]
+          expected = {}
+          for line in (folder / "SHA256SUMS.txt").read_text(encoding="utf-8").splitlines():
+              digest, name = line.split("  ", 1)
+              path = pathlib.PurePosixPath(name)
+              assert not path.is_absolute() and ".." not in path.parts and name not in expected
+              expected[name] = digest
+          actual = {p.relative_to(folder).as_posix(): hashlib.file_digest(p.open("rb"), "sha256").hexdigest() for p in folder.rglob("*") if p.is_file() and p.name != "SHA256SUMS.txt"}
+          assert expected and actual == expected
+          mapping = {"license-evidence/" + name: "licenses/" + name for name in [*sorted(expected), "SHA256SUMS.txt"]}
+          (root / "tauri.manual.generated.json").write_text(json.dumps({"bundle":{"resources":mapping}}), encoding="utf-8")
+          PY
+      - name: Build production installers (manual download only)
+        shell: bash
+        run: npm run tauri -- build --config src-tauri/tauri.manual.generated.json --target "${{ matrix.target }}" --bundles "${{ matrix.bundles }}" -- --locked
+      - name: Collect exact installer set
+        shell: bash
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          ARCH: ${{ matrix.arch }}
+          TARGET: ${{ matrix.target }}
+          EXTENSIONS: ${{ matrix.extensions }}
+        run: |
+          python - <<'PY'
+          import pathlib, os, shutil
+          base = pathlib.Path("src-tauri/target") / os.environ["TARGET"] / "release/bundle"
+          out = pathlib.Path("release-output")
+          out.mkdir()
+          for ext in os.environ["EXTENSIONS"].split(","):
+              matches = [p for p in base.rglob("*") if p.is_file() and p.suffix.lower() == "." + ext.lower()]
+              assert len(matches) == 1, (ext, matches)
+              dest = out / ("TYUT-Keepalive-v0.6.0-" + os.environ["PLATFORM"] + "-" + os.environ["ARCH"] + "." + ext)
+              shutil.copyfile(matches[0], dest)
+              assert dest.stat().st_size > 0
+          PY
+      - name: Verify Linux DEB and AppImage embedded notices
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python scripts/verify_license_bundle.py --resources src-tauri/license-evidence --deb release-output/*.deb
+          image=$(realpath release-output/*.AppImage)
+          chmod +x "$image"
+          mkdir "$RUNNER_TEMP/appimage-inspection"
+          (cd "$RUNNER_TEMP/appimage-inspection" && env -u APPIMAGE_EXTRACT_AND_RUN "$image" --appimage-extract > /dev/null)
+          python scripts/verify_license_bundle.py --resources src-tauri/license-evidence --directory "$RUNNER_TEMP/appimage-inspection/squashfs-root"
+          find "$RUNNER_TEMP/appimage-inspection/squashfs-root" -type f -printf '%P\n' | sort > "$RUNNER_TEMP/native-linux.txt"
+      - name: Verify macOS DMG embedded notices
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mount="$RUNNER_TEMP/manual-dmg-inspection"
+          mkdir "$mount"
+          hdiutil attach release-output/*.dmg -readonly -nobrowse -mountpoint "$mount"
+          trap 'hdiutil detach "$mount"' EXIT
+          python scripts/verify_license_bundle.py --resources src-tauri/license-evidence --directory "$mount"
+          find "$mount" -type f | sed "s|^$mount/||" | sort > "$RUNNER_TEMP/native-macos.txt"
+          app=$(find "$mount" -maxdepth 1 -name '*.app' -type d -print -quit)
+          test -n "$app"
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Contents/Info.plist")" = com.tyut.keepalive
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Contents/Info.plist")" = 0.6.0
+      - name: Verify Windows MSI embedded notices
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $msi = (Get-ChildItem release-output/*.msi).FullName
+          $target = Join-Path $env:RUNNER_TEMP 'manual-msi-inspection'
+          $log = Join-Path $env:RUNNER_TEMP 'manual-msi.log'
+          New-Item -ItemType Directory -Path $target | Out-Null
+          $p = Start-Process msiexec.exe -ArgumentList "/a `"$msi`" /qn TARGETDIR=`"$target`" /l*v `"$log`"" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "MSI extraction failed: $($p.ExitCode)" }
+          python scripts/verify_license_bundle.py --resources src-tauri/license-evidence --directory "$target"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-ChildItem -Path $target -Recurse -File | ForEach-Object { $_.FullName.Substring($target.Length + 1) } | Sort-Object | Set-Content -Encoding utf8 "$env:RUNNER_TEMP/native-windows.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: manual-native-inventory-${{ matrix.platform }}
+          path: ${{ runner.temp }}/native-${{ matrix.platform }}.txt
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: manual-installer-${{ matrix.platform }}
+          path: release-output/
+          if-no-files-found: error
+  assemble:
+    needs: [verify, notices, bundle]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: manual-installer-*
+          merge-multiple: true
+          path: release-output
+      - uses: actions/download-artifact@v4
+        with:
+          name: manual-release-notices
+          path: notices
+      - name: Assemble exact six-file candidate (no publication)
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd release-output
+          test "$(find . -maxdepth 1 -type f | wc -l)" -eq 4
+          for file in TYUT-Keepalive-v0.6.0-windows-x64.msi TYUT-Keepalive-v0.6.0-macos-universal.dmg TYUT-Keepalive-v0.6.0-linux-x64.deb TYUT-Keepalive-v0.6.0-linux-x64.AppImage; do
+            test -s "$file"
+          done
+          (cd ../notices && sha256sum -c SHA256SUMS.txt)
+          python -c 'import json,os; assert json.load(open("../notices/SOURCE-ACCESS.json"))["commit"] == os.environ["SOURCE_SHA"]'
+          tar -czf THIRD-PARTY-NOTICES-AND-SOURCES.tar.gz -C ../notices .
+          sha256sum ./* > ../SHA256SUMS.txt
+          mv ../SHA256SUMS.txt .
+          sha256sum -c SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TYUT-Keepalive-v0.6.0-manual-candidate-${{ github.sha }}
+          path: release-output/
+          if-no-files-found: error
+          retention-days: 30
