@@ -60,7 +60,11 @@ def main():
     block = handler.split("tauri::generate_handler![", 1)[1].split("]", 1)[0]
     require(set(re.findall(r"(?:commands|updates)::([a-z_]+)", block)) == set(COMMANDS), "registered command allowlist mismatch")
     manifest = (ROOT / "src-tauri/build.rs").read_text(encoding="utf-8")
-    require(set(re.findall(r'"([a-z_]+)"', manifest)) == set(COMMANDS), "build permission manifest mismatch")
+    # Read only the AppManifest command declaration, not unrelated build flags.
+    blocks = re.findall(r'\.commands\(&\[(.*?)\]\)', manifest, re.S)
+    require(len(blocks) == 1, "expected exactly one build command declaration")
+    declared = re.findall(r'"([a-z_]+)"', blocks[0])
+    require(set(declared) == set(COMMANDS) and len(declared) == len(COMMANDS), "build permission manifest mismatch")
     LocalHTML().feed((ROOT / "dist/index.html").read_text(encoding="utf-8"))
     updater = cfg["plugins"]["updater"]
     require(updater["endpoints"] == [ENDPOINT], "unexpected update endpoint")
