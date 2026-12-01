@@ -43,6 +43,10 @@ fn policy(config: &serde_json::Value) -> bool {
         && config.get("dangerousInsecureTransportProtocol").and_then(|v| v.as_bool()) == Some(false)
 }
 fn enabled(app: &AppHandle) -> bool {
+    // This release channel serves Linux AppImage updates only. Do not replace
+    // a package-manager-managed DEB executable with a different bundle type.
+    #[cfg(target_os = "linux")]
+    if app.env().appimage.is_none() { return false; }
     !crate::TEST_BUILD && app.config().identifier == crate::APP_IDENTIFIER
         && app.config().plugins.0.get("updater").is_some_and(policy)
 }

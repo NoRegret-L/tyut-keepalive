@@ -353,7 +353,7 @@ $("installUpdate").addEventListener("click", async () => {
 async function initUpdates() {
   try {
     updatesEnabled = await invoke("update_enabled");
-    $("updateStatus").textContent = updatesEnabled ? "签名更新可用" : "签名更新未启用：尚未配置可信公钥";
+    $("updateStatus").textContent = updatesEnabled ? "签名更新可用" : "签名更新不可用：测试版、未配置可信公钥或不支持的安装格式";
     updateControls();
     if (updatesEnabled) await checkUpdate();
   } catch {

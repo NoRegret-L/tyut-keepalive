@@ -60,7 +60,11 @@ def main():
     block = handler.split("tauri::generate_handler![", 1)[1].split("]", 1)[0]
     require(set(re.findall(r"(?:commands|updates)::([a-z_]+)", block)) == set(COMMANDS), "registered command allowlist mismatch")
     manifest = (ROOT / "src-tauri/build.rs").read_text(encoding="utf-8")
-    require(set(re.findall(r'"([a-z_]+)"', manifest)) == set(COMMANDS), "build permission manifest mismatch")
+    # Read only the AppManifest command declaration, not unrelated build flags.
+    blocks = re.findall(r'\.commands\(&\[(.*?)\]\)', manifest, re.S)
+    require(len(blocks) == 1, "expected exactly one build command declaration")
+    declared = re.findall(r'"([a-z_]+)"', blocks[0])
+    require(set(declared) == set(COMMANDS) and len(declared) == len(COMMANDS), "build permission manifest mismatch")
     LocalHTML().feed((ROOT / "dist/index.html").read_text(encoding="utf-8"))
     updater = cfg["plugins"]["updater"]
     require(updater["endpoints"] == [ENDPOINT], "unexpected update endpoint")
@@ -78,13 +82,20 @@ def main():
     test_cfg = json.loads((ROOT / "src-tauri/tauri.test.conf.json").read_text(encoding="utf-8"))
     require(package["version"] == package_lock["version"] == package_lock["packages"][""]["version"]
             == cargo["package"]["version"] == root_packages[0]["version"] == test_cfg["version"] == version, "version mismatch")
-    if args.release or args.enable_bundling:
+    # Check public key structure in normal CI too, without exposing Secrets.
+    if updater["pubkey"] or args.release or args.enable_bundling:
         try:
             key = base64.b64decode(updater["pubkey"], validate=True).decode("ascii")
             require(key.startswith("untrusted comment:") and len(key.splitlines()) >= 2, "invalid updater public key")
-            require(len(base64.b64decode(key.splitlines()[1], validate=True)) == 42, "invalid Minisign public key length")
+            lines = key.splitlines()
+            require(len(lines) == 2, "unexpected Minisign public key format")
+            raw = base64.b64decode(lines[1], validate=True)
+            require(len(raw) == 42 and raw[:2] == b"Ed", "invalid Minisign public key")
+            key_id = raw[2:10][::-1].hex().upper()
+            require(lines[0].endswith(key_id), "public key ID mismatch")
         except (ValueError, TypeError, UnicodeError):
             raise SystemExit("Security check failed: configure a valid Tauri public key before release")
+    if args.release or args.enable_bundling:
         require(os.environ.get("GITHUB_REF_NAME") == "v" + version, "release tag/version mismatch")
         require(os.environ.get("TAURI_SIGNING_PRIVATE_KEY", "").strip(), "missing signing secret")
     if args.enable_bundling:
