@@ -66,7 +66,7 @@ fn serialize_schedule<S: serde::Serializer>(schedule: &Option<Schedule>, seriali
         total_ms: u64,
     }
     schedule.as_ref().map(|s| Snapshot {
-        kind: match s.task { Task::Check => "check", Task::Retry => "retry", Task::Login => "login" },
+        kind: match s.task { Task::Check => "check", Task::Retry | Task::Verify => "retry", Task::Login => "login" },
         remaining_ms: s.remaining_ms(Instant::now()),
         total_ms: s.total.as_millis() as u64,
     }).serialize(serializer)
@@ -81,6 +81,7 @@ pub(crate) enum Task {
     Check,
     Login,
     Retry,
+    Verify,
 }
 #[derive(Clone, Copy)]
 pub(crate) enum Outcome {
@@ -185,14 +186,31 @@ fn current_result(generation: u64, current: u64, pending: bool) -> bool {
     generation == current && !pending
 }
 
+// Check/Verify are observation-only; Retry preserves v0.5 recovery even
+// when a portal response is unfamiliar. The campus HTTPS preflight in
+// attempt_login remains mandatory before credentials can be submitted.
+fn should_login(task: Task, observation: portal::NetworkObservation) -> bool {
+    task == Task::Login || (task == Task::Retry && observation != portal::NetworkObservation::Online)
+}
+
+fn recovery_schedule(task: Task, outcome: Outcome, retry: Duration) -> (Task, Duration) {
+    match outcome {
+        Outcome::Authenticated(portal::LoginOutcome::Success, _) =>
+            (Task::Verify, (retry * 2).min(RETRY_MAX)),
+        Outcome::Checked(_) if task == Task::Check => (Task::Retry, retry),
+        _ => (Task::Retry, (retry * 2).min(RETRY_MAX)),
+    }
+}
+
 fn launch(tx: Sender<Event>, generation: u64, task: Task, value: config::Credentials, cancelled: Arc<AtomicBool>) {
     thread::spawn(move || {
         let outcome = (|| -> Result<Outcome> {
             anyhow::ensure!(!cancelled.load(Ordering::Acquire), "任务已取消");
-            if matches!(task, Task::Check | Task::Retry) {
-                let client = portal::client(None)?;
-                let observation = portal::check_network(&client);
-                if task == Task::Check || observation != portal::NetworkObservation::Captive {
+            if task != Task::Login {
+                let client = portal::probe_client()?;
+                let observation = portal::check_network(&client, &cancelled);
+                anyhow::ensure!(!cancelled.load(Ordering::Acquire), "任务已取消");
+                if !should_login(task, observation) {
                     return Ok(Outcome::Checked(observation));
                 }
             }
@@ -271,10 +289,11 @@ pub(crate) fn start_worker(app: AppHandle, shared: SharedStatus) -> Result<()> {
                     let Some(value) = active.clone() else { continue; };
                     running = Some((generation, task));
                     status.last_check = now();
-                    let (state, message) = if task == Task::Check {
-                        (ConnectionState::Checking, "正在检查网络")
-                    } else {
-                        (ConnectionState::LoggingIn, "正在尝试登录")
+                    let (state, message) = match task {
+                        Task::Check => (ConnectionState::Checking, "正在检查网络"),
+                        Task::Verify => (ConnectionState::Checking, "认证后复查网络，不重复登录"),
+                        Task::Retry => (ConnectionState::LoggingIn, "正在检查网络，必要时重新认证"),
+                        Task::Login => (ConnectionState::LoggingIn, "正在尝试登录"),
                     };
                     publish(&app, &shared, &mut status, state, message);
                     let cancelled = Arc::new(AtomicBool::new(false));
@@ -420,10 +439,9 @@ pub(crate) fn start_worker(app: AppHandle, shared: SharedStatus) -> Result<()> {
                         publish_observed(&app, &shared, &mut status, ConnectionState::Online,
                             "HTTPS 连通性检测通过，10 分钟后复查", Some(true), authenticated);
                     } else {
-                        if !matches!(outcome, Outcome::Checked(NetworkObservation::Captive)) {
-                            retry = (retry * 2).min(RETRY_MAX);
-                        }
-                        next = due(Task::Retry, retry);
+                        let (next_task, delay) = recovery_schedule(task, outcome, retry);
+                        retry = delay;
+                        next = due(next_task, retry);
                         status.schedule = next.map(|(deadline, task)| Schedule { deadline, task, total: retry });
                         let reason = if authenticated {
                             "认证已确认，尚未验证外网连通"
@@ -495,6 +513,23 @@ mod tests {
         invalidate(&mut generation, &Some(flag.clone()));
         assert!(flag.load(Ordering::Acquire));
         assert!(!current_result(1, generation, false));
+    }
+    #[test]
+    fn unknown_recovers_but_post_auth_verification_never_relogs() {
+        use portal::{LoginOutcome, NetworkObservation::*};
+        for observation in [Online, Captive, Unknown] {
+            assert!(!should_login(Task::Check, observation));
+            assert!(!should_login(Task::Verify, observation));
+            assert!(should_login(Task::Login, observation));
+            assert_eq!(should_login(Task::Retry, observation), observation != Online);
+        }
+        let (next, delay) = recovery_schedule(Task::Check, Outcome::Checked(Unknown), RETRY_INITIAL);
+        assert_eq!((next, delay), (Task::Retry, RETRY_INITIAL));
+        let (next, delay) = recovery_schedule(Task::Retry, Outcome::Authenticated(LoginOutcome::Success, Unknown), delay);
+        assert_eq!((next, delay), (Task::Verify, RETRY_INITIAL * 2));
+        let (next, delay) = recovery_schedule(Task::Verify, Outcome::Checked(Unknown), delay);
+        assert_eq!((next, delay), (Task::Retry, RETRY_INITIAL * 4));
+        assert_eq!(recovery_schedule(Task::Retry, Outcome::Failed, RETRY_MAX), (Task::Retry, RETRY_MAX));
     }
     #[test]
     fn no_deadline_waits_for_command() {
