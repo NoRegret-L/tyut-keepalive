@@ -84,8 +84,8 @@ pub(crate) enum Task {
 }
 #[derive(Clone, Copy)]
 pub(crate) enum Outcome {
-    Checked(bool),
-    Authenticated(portal::LoginOutcome),
+    Checked(portal::NetworkObservation),
+    Authenticated(portal::LoginOutcome, portal::NetworkObservation),
     Failed,
 }
 pub(crate) enum Event {
@@ -191,16 +191,13 @@ fn launch(tx: Sender<Event>, generation: u64, task: Task, value: config::Credent
             anyhow::ensure!(!cancelled.load(Ordering::Acquire), "任务已取消");
             if matches!(task, Task::Check | Task::Retry) {
                 let client = portal::client(None)?;
-                let online = portal::check_network(&client);
-                if task == Task::Check || online {
-                    return Ok(Outcome::Checked(online));
+                let observation = portal::check_network(&client);
+                if task == Task::Check || observation != portal::NetworkObservation::Captive {
+                    return Ok(Outcome::Checked(observation));
                 }
             }
-            let result = portal::attempt_login(&value, None, &cancelled)?;
-            Ok(match result {
-                portal::LoginOutcome::Reachable => Outcome::Checked(true),
-                other => Outcome::Authenticated(other),
-            })
+            let (result, observation) = portal::attempt_login(&value, None, &cancelled)?;
+            Ok(Outcome::Authenticated(result, observation))
         })().unwrap_or(Outcome::Failed);
         // Network errors may include sensitive URLs. Only send a classified result.
         let _ = tx.send(Event::Finished { generation, task, outcome });
@@ -393,39 +390,50 @@ pub(crate) fn start_worker(app: AppHandle, shared: SharedStatus) -> Result<()> {
                     // A new credential or queued manual action supersedes an old result.
                     if !current_result(completed, generation, next.is_some()) || !gate.manual(active.is_some()) { continue; }
                     status.last_check = now();
-                    match outcome {
-                        Outcome::Checked(true) | Outcome::Authenticated(portal::LoginOutcome::Success) => {
-                            gate.invalid = false;
-                            if matches!(outcome, Outcome::Authenticated(_)) { status.last_login = now(); }
-                            retry = RETRY_INITIAL;
-                            next = due(Task::Check, WATCH_INTERVAL);
-                            status.schedule = next.map(|(deadline, task)| Schedule { deadline, task, total: WATCH_INTERVAL });
-                            publish_observed(&app, &shared, &mut status, ConnectionState::Online, "网络正常，10 分钟后复查", Some(true), matches!(outcome, Outcome::Authenticated(portal::LoginOutcome::Success)));
+                    use portal::{LoginOutcome, NetworkObservation};
+                    let (observation, authenticated, rejected) = match outcome {
+                        Outcome::Checked(observation) => (observation, false, false),
+                        Outcome::Authenticated(result, observation) => (
+                            observation, result == LoginOutcome::Success, result == LoginOutcome::BadPassword
+                        ),
+                        Outcome::Failed => (NetworkObservation::Unknown, false, false),
+                    };
+                    if rejected {
+                        gate.invalid = true;
+                        next = None;
+                        publish(&app, &shared, &mut status, ConnectionState::InvalidCredentials, "密码错误，自动重试已停止，请更新凭据");
+                        continue;
+                    }
+                    if authenticated {
+                        gate.invalid = false;
+                        status.last_login = now();
+                    }
+                    // A reachable probe alone does not validate a rejected password.
+                    if gate.invalid {
+                        publish_gate(&app, &shared, &mut status, &gate, idle, true);
+                        continue;
+                    }
+                    if observation == NetworkObservation::Online {
+                        retry = RETRY_INITIAL;
+                        next = due(Task::Check, WATCH_INTERVAL);
+                        status.schedule = next.map(|(deadline, task)| Schedule { deadline, task, total: WATCH_INTERVAL });
+                        publish_observed(&app, &shared, &mut status, ConnectionState::Online,
+                            "HTTPS 连通性检测通过，10 分钟后复查", Some(true), authenticated);
+                    } else {
+                        if !matches!(outcome, Outcome::Checked(NetworkObservation::Captive)) {
+                            retry = (retry * 2).min(RETRY_MAX);
                         }
-                        Outcome::Authenticated(portal::LoginOutcome::BadPassword) => {
-                            gate.invalid = true;
-                            next = None;
-                            publish(&app, &shared, &mut status, ConnectionState::InvalidCredentials, "密码错误，自动重试已停止，请更新凭据");
-                        }
-                        other => {
-                            // Failed explicit retry of a rejected password stays latched.
-                            if gate.invalid {
-                                publish_gate(&app, &shared, &mut status, &gate, idle, true);
-                                continue;
-                            }
-                            if !matches!(other, Outcome::Checked(false)) {
-                                retry = (retry * 2).min(RETRY_MAX);
-                            }
-                            next = due(Task::Retry, retry);
-                            status.schedule = next.map(|(deadline, task)| Schedule { deadline, task, total: retry });
-                            // A transport error alone is not proof of a lost network link.
-                            let observation = match other {
-                                Outcome::Checked(false) | Outcome::Authenticated(portal::LoginOutcome::Indeterminate) => Some(false),
-                                _ => None,
-                            };
-                            publish_observed(&app, &shared, &mut status, ConnectionState::Offline,
-                                format!("网络异常，{} 秒后重试", retry.as_secs()), observation, false);
-                        }
+                        next = due(Task::Retry, retry);
+                        status.schedule = next.map(|(deadline, task)| Schedule { deadline, task, total: retry });
+                        let reason = if authenticated {
+                            "认证已确认，尚未验证外网连通"
+                        } else if observation == NetworkObservation::Captive {
+                            "检测到校园认证页"
+                        } else {
+                            "网络连通性未确认"
+                        };
+                        publish_observed(&app, &shared, &mut status, ConnectionState::Offline,
+                            format!("{reason}，{} 秒后重试", retry.as_secs()), observation.observed(), authenticated);
                     }
                 }
             }

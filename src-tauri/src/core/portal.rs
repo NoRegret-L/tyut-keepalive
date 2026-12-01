@@ -59,31 +59,61 @@ pub(crate) fn client(campus_ips: Option<Vec<Ipv4Addr>>) -> Result<Client> {
     Ok(builder.build()?)
 }
 
-pub(crate) fn check_network(client: &Client) -> bool {
-    if let Ok(response) = client
-        .get(format!("http://{TARGET}"))
-        .timeout(Duration::from_secs(3))
-        .send()
-    {
-        if response.status().as_u16() == 200 {
-            return true;
+// Positive external reachability evidence; redirects and arbitrary HTTP 200
+// are not proof of Internet access. Keep the existing probe timeout budget.
+const CONNECTIVITY_PROBE: &str = "https://connect.rom.miui.com/generate_204";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NetworkObservation {
+    Online,
+    Captive,
+    Unknown,
+}
+
+impl NetworkObservation {
+    pub(crate) fn observed(self) -> Option<bool> {
+        match self {
+            Self::Online => Some(true),
+            Self::Captive => Some(false),
+            Self::Unknown => None,
         }
     }
-    if let Ok(response) = client
-        .get(PORTAL_URL)
-        .timeout(Duration::from_secs(5))
-        .send()
+}
+
+fn portal_redirect(location: &str) -> bool {
+    let Ok(base) = Url::parse(PORTAL_URL) else { return false; };
+    let Ok(url) = base.join(location) else { return false; };
+    matches!(url.scheme(), "http" | "https")
+        && url.username().is_empty() && url.password().is_none()
+        && (url.host_str() == Some(LOGIN_DOMAIN)
+            || (url.host_str() == base.host_str()
+                && url.query_pairs().any(|(key, _)| key == "v46ip" || key == "wlan_user_ip")))
+}
+
+fn portal_body(body: &str) -> bool {
+    body.contains("v46ip") || body.contains("wlan_user_ip")
+}
+
+pub(crate) fn check_network(client: &Client) -> NetworkObservation {
+    if let Ok(response) = client.get(CONNECTIVITY_PROBE)
+        .timeout(Duration::from_secs(3)).send()
     {
-        if matches!(response.status().as_u16(), 301 | 302) {
-            return true;
+        if response.status() == reqwest::StatusCode::NO_CONTENT {
+            return NetworkObservation::Online;
         }
-        if response.status().is_success() {
-            if let Ok(body) = response.text() {
-                return !body.contains("v46ip") && !body.contains("wlan_user_ip");
+    }
+    if let Ok(response) = client.get(PORTAL_URL)
+        .timeout(Duration::from_secs(5)).send()
+    {
+        if response.status().is_redirection() {
+            if response.headers().get(LOCATION).and_then(|h| h.to_str().ok()).is_some_and(portal_redirect) {
+                return NetworkObservation::Captive;
             }
+        } else if response.status().is_success() && response.text().is_ok_and(|body| portal_body(&body)) {
+            return NetworkObservation::Captive;
         }
     }
-    false
+    NetworkObservation::Unknown
 }
 
 fn portal_ip(client: &Client, cancelled: &AtomicBool) -> Result<Option<Ipv4Addr>> {
@@ -192,21 +222,34 @@ pub(crate) enum LoginOutcome {
     Success,
     BadPassword,
     Indeterminate,
-    Reachable,
 }
 
 pub(crate) fn interpret_login(text: &str) -> LoginOutcome {
-    let compact: String = text
-        .chars()
-        .filter(|ch| !ch.is_ascii_whitespace())
-        .collect();
-    if (text.contains("认证成功") && compact.contains("\"result\":1")) || text.contains("已在线")
-    {
-        LoginOutcome::Success
-    } else if text.contains("密码错误") {
-        LoginOutcome::BadPassword
-    } else {
-        LoginOutcome::Indeterminate
+    let text = text.trim();
+    match text {
+        "已在线" => return LoginOutcome::Success,
+        "密码错误" => return LoginOutcome::BadPassword,
+        _ => {}
+    }
+    let payload = if let Some(rest) = text.strip_prefix("dr1004(") {
+        match rest.strip_suffix(");").or_else(|| rest.strip_suffix(')')) {
+            Some(value) => value,
+            None => return LoginOutcome::Indeterminate,
+        }
+    } else { text };
+    #[derive(serde::Deserialize)]
+    struct Reply {
+        result: Option<i64>,
+        msg: Option<String>,
+    }
+    let Ok(reply) = serde_json::from_str::<Reply>(payload) else {
+        return LoginOutcome::Indeterminate;
+    };
+    match (reply.result, reply.msg.as_deref().map(str::trim)) {
+        (Some(1), Some("认证成功" | "已在线")) => LoginOutcome::Success,
+        (Some(0) | None, Some("已在线")) => LoginOutcome::Success,
+        (Some(0) | None, Some("密码错误")) => LoginOutcome::BadPassword,
+        _ => LoginOutcome::Indeterminate,
     }
 }
 
@@ -251,12 +294,11 @@ fn login(client: &Client, ip: Ipv4Addr, credentials: &Credentials, cancelled: &A
         LoginOutcome::Success => log("登录接口确认成功或已在线"),
         LoginOutcome::BadPassword => log("登录失败：密码错误"),
         LoginOutcome::Indeterminate => log("登录响应无法确认结果；将检测网络连通性"),
-        LoginOutcome::Reachable => (),
     }
     Ok(outcome)
 }
 
-pub(crate) fn attempt_login(credentials: &Credentials, mac_override: Option<&str>, cancelled: &AtomicBool) -> Result<LoginOutcome> {
+pub(crate) fn attempt_login(credentials: &Credentials, mac_override: Option<&str>, cancelled: &AtomicBool) -> Result<(LoginOutcome, NetworkObservation)> {
     anyhow::ensure!(!cancelled.load(Ordering::Acquire), "认证任务已取消");
     let ip = local_ip()?;
     let mac = match mac_override {
@@ -280,10 +322,14 @@ pub(crate) fn attempt_login(credentials: &Credentials, mac_override: Option<&str
     thread::sleep(Duration::from_millis(500));
     let outcome = login(&client, user_ip, credentials, cancelled)?;
     anyhow::ensure!(!cancelled.load(Ordering::Acquire), "认证任务已取消");
-    match outcome {
-        LoginOutcome::Indeterminate if check_network(&client) => Ok(LoginOutcome::Reachable),
-        other => Ok(other),
-    }
+    // Use an independent client; never send the login session to the public probe.
+    let observation = if outcome == LoginOutcome::BadPassword {
+        NetworkObservation::Unknown
+    } else {
+        check_network(&self::client(None)?)
+    };
+    anyhow::ensure!(!cancelled.load(Ordering::Acquire), "认证任务已取消");
+    Ok((outcome, observation))
 }
 
 #[cfg(test)]
@@ -299,5 +345,41 @@ mod tests {
         assert_eq!(interpret_login("已在线"), LoginOutcome::Success);
         assert_eq!(interpret_login("密码错误"), LoginOutcome::BadPassword);
         assert_eq!(interpret_login("认证超时"), LoginOutcome::Indeterminate);
+    }
+
+    #[test]
+    fn structured_login_rejects_false_success() {
+        use LoginOutcome::*;
+        for text in [
+            r#"{"result":10,"msg":"认证成功"}"#,
+            r#"{"result":1,"msg":"密码错误"}"#,
+            r#"{"result":0,"msg":"认证成功"}"#,
+            r#"{"result":0,"msg":"尚未在线"}"#,
+            r#"{"nested":{"result":1,"msg":"认证成功"}}"#,
+            r#"{"result":1,"msg":"认证成功","result":0}"#,
+            r#"other({"result":1,"msg":"认证成功"})"#,
+            r#"dr1004({"result":1,"msg":"认证成功"}) trailing"#,
+            "<html>认证成功 已在线</html>",
+        ] {
+            assert_eq!(interpret_login(text), Indeterminate, "{text}");
+        }
+        assert_eq!(interpret_login(r#"dr1004({"result":1,"msg":"认证成功"});"#), Success);
+        assert_eq!(interpret_login(r#"{"result":0,"msg":"已在线"}"#), Success);
+        assert_eq!(interpret_login(r#"{"result":0,"msg":"密码错误"}"#), BadPassword);
+    }
+
+    #[test]
+    fn portal_evidence_is_not_online() {
+        assert!(portal_redirect("https://drcom.tyut.edu.cn:804/eportal/portal/index"));
+        assert!(portal_redirect("/?wlan_user_ip=192.0.2.1"));
+        assert!(!portal_redirect("https://example.org/"));
+        assert!(!portal_redirect("https://drcom.tyut.edu.cn.example.org/"));
+        assert!(!portal_redirect("https://user@drcom.tyut.edu.cn/"));
+        assert!(!portal_redirect("/"));
+        assert!(portal_body("var v46ip = '192.0.2.1';"));
+        assert!(!portal_body("<html>Server unavailable</html>"));
+        assert_eq!(NetworkObservation::Captive.observed(), Some(false));
+        assert_eq!(NetworkObservation::Unknown.observed(), None);
+        assert_eq!(NetworkObservation::Online.observed(), Some(true));
     }
 }

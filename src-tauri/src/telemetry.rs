@@ -212,6 +212,11 @@ impl Journal {
     }
     fn state(&mut self, state: ConnectionState, observation: Option<bool>, authenticated: bool) -> Option<Kind> {
         let mut notification = observation.and_then(|value| self.observe(value, authenticated));
+        if observation.is_none() && authenticated {
+            self.daily.roll(&today());
+            self.daily.auth_confirmed = self.daily.auth_confirmed.saturating_add(1);
+            self.record(Kind::AuthConfirmed);
+        }
         // An unclassified transport error is unknown, not a proven outage.
         // End the observed-duration span without fabricating an outage edge.
         if state == ConnectionState::Offline && observation.is_none() {
@@ -370,6 +375,17 @@ mod tests {
         j.observe(true, false);
         assert!(j.online_since.is_some());
         assert_eq!(j.daily.interruptions, 0);
+    }
+    #[test]
+    fn auth_without_reachability_counts_only_auth() {
+        let temp = Temp::new();
+        let mut j = Journal::open(temp.0.clone());
+        j.state(ConnectionState::Offline, None, true);
+        assert_eq!(j.daily.auth_confirmed, 1);
+        assert_eq!(j.daily.interruptions, 0);
+        assert!(j.online_since.is_none());
+        assert!(j.last_observation.is_none());
+        assert_eq!(Journal::open(temp.0.clone()).daily.auth_confirmed, 1);
     }
     #[test]
     fn append_after_torn_line_preserves_new_events() {
