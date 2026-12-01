@@ -1,0 +1,82 @@
+name: Native updater rehearsal
+on:
+  push:
+    branches: [feat/v0.7.0-signed-updater]
+    paths:
+      - '.github/workflows/updater-native-e2e.yml'
+      - 'scripts/updater_native_e2e.py'
+      - 'tests/updater-native/**'
+      - 'src-tauri/Cargo.lock'
+      - 'package-lock.json'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: updater-native-e2e-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  native:
+    if: github.repository == 'NoRegret-L/tyut-keepalive' && (github.ref == 'refs/heads/feat/v0.7.0-signed-updater' || github.ref == 'refs/heads/main') && github.actor == 'NoRegret-L' && github.triggering_actor == 'NoRegret-L'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            bundle: msi
+          - os: macos-15
+            target: universal-apple-darwin
+            bundle: app
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            bundle: appimage
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install Linux native dependencies and virtual display
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev xvfb xauth
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ runner.os == 'macOS' && 'aarch64-apple-darwin,x86_64-apple-darwin' || matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          shared-key: platform-release
+          cache-bin: false
+          save-if: false
+      - name: Install locked CLI and validate original checkout
+        shell: bash
+        run: |
+          npm ci
+          python scripts/check_security.py
+      - name: Build, sign and upgrade two isolated versions
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "$RUNNER_OS" = Linux ]; then
+            xvfb-run -a python scripts/updater_native_e2e.py --target "${{ matrix.target }}" --bundle "${{ matrix.bundle }}"
+          else
+            python scripts/updater_native_e2e.py --target "${{ matrix.target }}" --bundle "${{ matrix.bundle }}"
+          fi
+      - name: Retain non-secret test evidence only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-updater-evidence-${{ matrix.bundle }}
+          path: ${{ runner.temp }}/tyut-native-updater-evidence/
+          if-no-files-found: error
+          retention-days: 14
