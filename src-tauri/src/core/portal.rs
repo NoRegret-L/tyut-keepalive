@@ -59,31 +59,94 @@ pub(crate) fn client(campus_ips: Option<Vec<Ipv4Addr>>) -> Result<Client> {
     Ok(builder.build()?)
 }
 
-pub(crate) fn check_network(client: &Client) -> bool {
-    if let Ok(response) = client
-        .get(format!("http://{TARGET}"))
-        .timeout(Duration::from_secs(3))
-        .send()
-    {
-        if response.status().as_u16() == 200 {
-            return true;
+// Positive reachability evidence is scoped to the responding endpoint.
+// Prefer the existing probe; a different provider is a fallback, not a vote.
+const CONNECTIVITY_PROBES: [&str; 2] = [
+    "https://connect.rom.miui.com/generate_204",
+    "https://connectivitycheck.platform.hicloud.com/generate_204",
+];
+
+// Do not share login sessions or even retain cookies from probe responses.
+pub(crate) fn probe_client() -> Result<Client> {
+    Ok(Client::builder()
+        .no_proxy()
+        .redirect(Policy::none())
+        .timeout(Duration::from_secs(15))
+        .build()?)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NetworkObservation {
+    Online,
+    Captive,
+    Unknown,
+}
+
+impl NetworkObservation {
+    pub(crate) fn observed(self) -> Option<bool> {
+        match self {
+            Self::Online => Some(true),
+            Self::Captive => Some(false),
+            Self::Unknown => None,
         }
     }
-    if let Ok(response) = client
-        .get(PORTAL_URL)
-        .timeout(Duration::from_secs(5))
-        .send()
-    {
-        if matches!(response.status().as_u16(), 301 | 302) {
-            return true;
+}
+
+fn portal_redirect(location: &str) -> bool {
+    let Ok(base) = Url::parse(PORTAL_URL) else { return false; };
+    let Ok(url) = base.join(location) else { return false; };
+    matches!(url.scheme(), "http" | "https")
+        && url.username().is_empty() && url.password().is_none()
+        && (url.host_str() == Some(LOGIN_DOMAIN)
+            || (url.host_str() == base.host_str()
+                && url.query_pairs().any(|(key, _)| key == "v46ip" || key == "wlan_user_ip")))
+}
+
+fn portal_body(body: &str) -> bool {
+    portal_client_ip(body).is_some()
+}
+
+fn portal_client_ip(body: &str) -> Option<Ipv4Addr> {
+    // Share the exact evidence extractor with authentication IP discovery.
+    for pattern in [
+        r#"v46ip\s*[:=]\s*["']([^"']+)["']"#,
+        r#"wlan_user_ip["']?\s*[:=]\s*["']([^"']+)["']"#,
+    ] {
+        let re = Regex::new(pattern).expect("static portal IP pattern");
+        if let Some(ip) = re.captures(body)
+            .and_then(|capture| capture.get(1))
+            .and_then(|matched| matched.as_str().parse::<Ipv4Addr>().ok())
+        {
+            return Some(ip);
         }
-        if response.status().is_success() {
-            if let Ok(body) = response.text() {
-                return !body.contains("v46ip") && !body.contains("wlan_user_ip");
+    }
+    None
+}
+
+fn check_network_at(client: &Client, probes: &[&str], portal: &str, cancelled: &AtomicBool) -> NetworkObservation {
+    for url in probes {
+        if cancelled.load(Ordering::Acquire) { return NetworkObservation::Unknown; }
+        if let Ok(response) = client.get(*url).timeout(Duration::from_secs(3)).send() {
+            if response.status() == reqwest::StatusCode::NO_CONTENT {
+                return NetworkObservation::Online;
             }
         }
     }
-    false
+    if cancelled.load(Ordering::Acquire) { return NetworkObservation::Unknown; }
+    if let Ok(response) = client.get(portal).timeout(Duration::from_secs(5)).send() {
+        if response.status().is_redirection() {
+            if response.headers().get(LOCATION).and_then(|h| h.to_str().ok()).is_some_and(portal_redirect) {
+                return NetworkObservation::Captive;
+            }
+        } else if response.status().is_success() && response.text().is_ok_and(|body| portal_body(&body)) {
+            return NetworkObservation::Captive;
+        }
+    }
+    NetworkObservation::Unknown
+}
+
+pub(crate) fn check_network(client: &Client, cancelled: &AtomicBool) -> NetworkObservation {
+    check_network_at(client, &CONNECTIVITY_PROBES, PORTAL_URL, cancelled)
 }
 
 fn portal_ip(client: &Client, cancelled: &AtomicBool) -> Result<Option<Ipv4Addr>> {
@@ -121,21 +184,9 @@ fn portal_ip(client: &Client, cancelled: &AtomicBool) -> Result<Option<Ipv4Addr>
         bail!("Portal HTTP 状态异常：{}", response.status());
     }
     let html = response.text()?;
-    for pattern in [
-        r#"v46ip\s*[:=]\s*["']([^"']+)"#,
-        r#"wlan_user_ip["']?\s*[:=]\s*["']([^"']+)"#,
-    ] {
-        let re = Regex::new(pattern)?;
-        if let Some(ip) = re
-            .captures(&html)
-            .and_then(|capture| capture.get(1))
-            .and_then(|matched| matched.as_str().parse::<Ipv4Addr>().ok())
-        {
-            log("Portal 提取到客户端 IP");
-            return Ok(Some(ip));
-        }
-    }
-    Ok(None)
+    let ip = portal_client_ip(&html);
+    if ip.is_some() { log("Portal 提取到客户端 IP"); }
+    Ok(ip)
 }
 
 fn protocol_headers() -> HeaderMap {
@@ -192,22 +243,74 @@ pub(crate) enum LoginOutcome {
     Success,
     BadPassword,
     Indeterminate,
-    Reachable,
+}
+
+fn normalized_message(message: &str) -> &str {
+    message.trim().trim_end_matches(['。', '！', '!', ' '])
+}
+
+fn rejected_message(message: &str) -> bool {
+    // Only recognized rejection phrases at the start of a structured message.
+    // A localized help suffix may follow punctuation, not arbitrary substrings.
+    let first = message.split(['，', '。', '！', '；', ',', '!', ';']).next().unwrap_or("").trim();
+    matches!(first, "密码错误" | "用户密码错误" | "密码不正确" | "账号或密码错误" | "用户名或密码错误" | "账号或密码不正确")
 }
 
 pub(crate) fn interpret_login(text: &str) -> LoginOutcome {
-    let compact: String = text
-        .chars()
-        .filter(|ch| !ch.is_ascii_whitespace())
-        .collect();
-    if (text.contains("认证成功") && compact.contains("\"result\":1")) || text.contains("已在线")
-    {
-        LoginOutcome::Success
-    } else if text.contains("密码错误") {
-        LoginOutcome::BadPassword
-    } else {
-        LoginOutcome::Indeterminate
+    let text = text.trim();
+    match normalized_message(text) {
+        "已在线" => return LoginOutcome::Success,
+        "密码错误" => return LoginOutcome::BadPassword,
+        _ => {}
     }
+    let payload = if let Some(rest) = text.strip_prefix("dr1004(") {
+        match rest.strip_suffix(");").or_else(|| rest.strip_suffix(')')) {
+            Some(value) => value,
+            None => return LoginOutcome::Indeterminate,
+        }
+    } else { text };
+    if !payload.trim_start().starts_with('{') {
+        return LoginOutcome::Indeterminate;
+    }
+    #[derive(serde::Deserialize)]
+    #[serde(untagged)]
+    enum ResultCode {
+        Number(i64),
+        Text(String),
+    }
+    #[derive(serde::Deserialize)]
+    struct Reply {
+        result: Option<ResultCode>,
+        #[serde(alias = "message")]
+        msg: Option<String>,
+    }
+    let Ok(reply) = serde_json::from_str::<Reply>(payload) else {
+        return LoginOutcome::Indeterminate;
+    };
+    let result = match reply.result {
+        Some(ResultCode::Number(value)) => Some(value),
+        Some(ResultCode::Text(value)) => match value.parse::<i64>() {
+            Ok(value) => Some(value),
+            Err(_) => return LoginOutcome::Indeterminate,
+        },
+        None => None,
+    };
+    let message = reply.msg.as_deref().map(normalized_message).unwrap_or("");
+    match (result, message) {
+        (Some(1), "认证成功" | "已在线") => LoginOutcome::Success,
+        (Some(0) | None, "已在线") => LoginOutcome::Success,
+        (code, message) if code != Some(1) && rejected_message(message) => LoginOutcome::BadPassword,
+        _ => LoginOutcome::Indeterminate,
+    }
+}
+
+fn login_reply(response: reqwest::blocking::Response) -> Result<LoginOutcome> {
+    let status = response.status();
+    if !status.is_success() {
+        bail!("登录接口 HTTP 状态异常：{status}");
+    }
+    let body = response.text().map_err(|error| error.without_url())?;
+    Ok(interpret_login(&body))
 }
 
 fn login(client: &Client, ip: Ipv4Addr, credentials: &Credentials, cancelled: &AtomicBool) -> Result<LoginOutcome> {
@@ -241,22 +344,29 @@ fn login(client: &Client, ip: Ipv4Addr, credentials: &Credentials, cancelled: &A
         .timeout(Duration::from_secs(15))
         .send()
         .map_err(|error| error.without_url())?;
-    let status = response.status();
-    let body = response.text().map_err(|error| error.without_url())?;
-    if !status.is_success() {
-        bail!("登录接口 HTTP 状态异常：{status}");
-    }
-    let outcome = interpret_login(&body);
+    let outcome = login_reply(response)?;
     match outcome {
         LoginOutcome::Success => log("登录接口确认成功或已在线"),
         LoginOutcome::BadPassword => log("登录失败：密码错误"),
         LoginOutcome::Indeterminate => log("登录响应无法确认结果；将检测网络连通性"),
-        LoginOutcome::Reachable => (),
     }
     Ok(outcome)
 }
 
-pub(crate) fn attempt_login(credentials: &Credentials, mac_override: Option<&str>, cancelled: &AtomicBool) -> Result<LoginOutcome> {
+// The preflight is deliberately credential-free. A failed or cancelled
+// preflight must never be followed by credential submission.
+fn authenticate_after_preflight(
+    cancelled: &AtomicBool,
+    preflight: impl FnOnce() -> Result<()>,
+    submit: impl FnOnce() -> Result<LoginOutcome>,
+) -> Result<LoginOutcome> {
+    anyhow::ensure!(!cancelled.load(Ordering::Acquire), "认证任务已取消");
+    preflight()?;
+    anyhow::ensure!(!cancelled.load(Ordering::Acquire), "认证任务已取消");
+    submit()
+}
+
+pub(crate) fn attempt_login(credentials: &Credentials, mac_override: Option<&str>, cancelled: &AtomicBool) -> Result<(LoginOutcome, NetworkObservation)> {
     anyhow::ensure!(!cancelled.load(Ordering::Acquire), "认证任务已取消");
     let ip = local_ip()?;
     let mac = match mac_override {
@@ -273,17 +383,37 @@ pub(crate) fn attempt_login(credentials: &Credentials, mac_override: Option<&str
     };
     anyhow::ensure!(!cancelled.load(Ordering::Acquire), "认证任务已取消");
     let client = client(resolved_ips)?;
-    let user_ip = portal_ip(&client, cancelled)?.unwrap_or(ip);
+    // Portal discovery is advisory; a missing or unfamiliar page must not
+    // permanently block recovery. Never follow a rejected redirect again.
+    // The credential-free HTTPS loadConfig at the fixed campus host remains
+    // a mandatory gate before the login request.
+    let user_ip = match portal_ip(&client, cancelled) {
+        Ok(Some(discovered)) => discovered,
+        Ok(None) | Err(_) => {
+            log("Portal 未提供可用客户端 IP，尝试本机地址");
+            ip
+        }
+    };
     log("已确定认证使用的客户端 IP");
     anyhow::ensure!(!cancelled.load(Ordering::Acquire), "认证任务已取消");
-    load_config(&client, user_ip, &mac)?;
-    thread::sleep(Duration::from_millis(500));
-    let outcome = login(&client, user_ip, credentials, cancelled)?;
+    let outcome = authenticate_after_preflight(
+        cancelled,
+        || load_config(&client, user_ip, &mac),
+        || {
+            thread::sleep(Duration::from_millis(500));
+            login(&client, user_ip, credentials, cancelled)
+        },
+    )?;
     anyhow::ensure!(!cancelled.load(Ordering::Acquire), "认证任务已取消");
-    match outcome {
-        LoginOutcome::Indeterminate if check_network(&client) => Ok(LoginOutcome::Reachable),
-        other => Ok(other),
-    }
+    // Use an independent client; never send the login session to the public probe.
+    let observation = if outcome == LoginOutcome::BadPassword {
+        NetworkObservation::Unknown
+    } else {
+        probe_client().map(|probe| check_network(&probe, cancelled))
+            .unwrap_or(NetworkObservation::Unknown)
+    };
+    anyhow::ensure!(!cancelled.load(Ordering::Acquire), "认证任务已取消");
+    Ok((outcome, observation))
 }
 
 #[cfg(test)]
@@ -299,5 +429,170 @@ mod tests {
         assert_eq!(interpret_login("已在线"), LoginOutcome::Success);
         assert_eq!(interpret_login("密码错误"), LoginOutcome::BadPassword);
         assert_eq!(interpret_login("认证超时"), LoginOutcome::Indeterminate);
+    }
+
+    #[test]
+    fn structured_login_rejects_false_success() {
+        use LoginOutcome::*;
+        for text in [
+            r#"{"result":10,"msg":"认证成功"}"#,
+            r#"{"result":1,"msg":"密码错误"}"#,
+            r#"{"result":0,"msg":"认证成功"}"#,
+            r#"{"result":0,"msg":"尚未在线"}"#,
+            r#"{"nested":{"result":1,"msg":"认证成功"}}"#,
+            r#"[1,"认证成功"]"#,
+            r#"{"result":1,"msg":"认证成功","result":0}"#,
+            r#"other({"result":1,"msg":"认证成功"})"#,
+            r#"dr1004({"result":1,"msg":"认证成功"}) trailing"#,
+            "<html>认证成功 已在线</html>",
+        ] {
+            assert_eq!(interpret_login(text), Indeterminate, "{text}");
+        }
+        assert_eq!(interpret_login(r#"dr1004({"result":1,"msg":"认证成功"});"#), Success);
+        assert_eq!(interpret_login(r#"{"result":0,"msg":"已在线"}"#), Success);
+        assert_eq!(interpret_login(r#"{"result":0,"msg":"密码错误"}"#), BadPassword);
+    }
+
+    #[test]
+    fn portal_evidence_is_not_online() {
+        assert!(portal_redirect("https://drcom.tyut.edu.cn:804/eportal/portal/index"));
+        assert!(portal_redirect("/?wlan_user_ip=192.0.2.1"));
+        assert!(!portal_redirect("https://example.org/"));
+        assert!(!portal_redirect("https://drcom.tyut.edu.cn.example.org/"));
+        assert!(!portal_redirect("https://user@drcom.tyut.edu.cn/"));
+        assert!(!portal_redirect("/"));
+        assert!(portal_body("var v46ip = '192.0.2.1';"));
+        assert!(!portal_body("<html>Server unavailable</html>"));
+        assert_eq!(NetworkObservation::Captive.observed(), Some(false));
+        assert_eq!(NetworkObservation::Unknown.observed(), None);
+        assert_eq!(NetworkObservation::Online.observed(), Some(true));
+        assert!(!portal_body("var wlan_user_ip = 'invalid';"));
+        assert!(!portal_body("<html>wlan_user_ip documentation</html>"));
+    }
+
+    #[test]
+    fn structured_legacy_variants_and_password_protection() {
+        use LoginOutcome::*;
+        assert_eq!(interpret_login(r#"dr1004({"result":"1","msg":"认证成功！"});"#), Success);
+        assert_eq!(interpret_login(r#"{"result":"0","message":"账号或密码错误，请重新输入"}"#), BadPassword);
+        assert_eq!(interpret_login(r#"{"result":2,"msg":"用户密码错误"}"#), BadPassword);
+        assert_eq!(interpret_login(r#"{"result":0,"msg":"不是密码错误"}"#), Indeterminate);
+        assert_eq!(interpret_login(r#"{"result":"x","msg":"已在线"}"#), Indeterminate);
+        assert_eq!(interpret_login(r#"{"result":1,"msg":"认证成功，密码错误"}"#), Indeterminate);
+        assert_eq!(interpret_login(r#"{"result":0,"msg":"已在线","message":"密码错误"}"#), Indeterminate);
+    }
+
+    // A finite, loopback-only HTTP fixture. No public DNS, TLS or campus
+    // access in CI; production TLS/redirect policy is never disabled.
+    fn mock_http(replies: Vec<(&'static str, &'static str, &'static str, &'static str)>) -> (String, thread::JoinHandle<()>) {
+        use std::{io::{BufRead, BufReader, Write}, net::TcpListener, time::Instant};
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let handle = thread::spawn(move || {
+            for (path, status, headers, body) in replies {
+                let deadline = Instant::now() + Duration::from_secs(5);
+                let mut stream = loop {
+                    match listener.accept() {
+                        Ok((stream, _)) => break stream,
+                        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock && Instant::now() < deadline => thread::sleep(Duration::from_millis(1)),
+                        Err(e) => panic!("mock request {path} not received: {e}"),
+                    }
+                };
+                stream.set_nonblocking(false).unwrap();
+                stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+                let mut reader = BufReader::new(&mut stream);
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                assert_eq!(line.split_whitespace().nth(1), Some(path));
+                loop {
+                    line.clear();
+                    let n = reader.read_line(&mut line).unwrap();
+                    if n == 0 || line == "\r\n" { break; }
+                    let lower = line.to_ascii_lowercase();
+                    assert!(!lower.starts_with("cookie:") && !lower.starts_with("authorization:"));
+                }
+                drop(reader);
+                write!(stream, "HTTP/1.1 {status}\r\nConnection: close\r\nContent-Length: {}\r\n{headers}\r\n{body}", body.len()).unwrap();
+            }
+            // The fixture also rejects unexpected extra requests (e.g. redirect
+            // following) through the response sequence / outcome assertions.
+        });
+        (format!("http://{address}"), handle)
+    }
+
+    fn observe_mock(replies: Vec<(&'static str, &'static str, &'static str, &'static str)>) -> NetworkObservation {
+        let (base, server) = mock_http(replies);
+        let primary = format!("{base}/primary");
+        let fallback = format!("{base}/fallback");
+        let portal = format!("{base}/portal");
+        let outcome = check_network_at(&probe_client().unwrap(), &[&primary, &fallback], &portal, &AtomicBool::new(false));
+        server.join().unwrap();
+        outcome
+    }
+
+    #[test]
+    fn http_probe_fallback_and_captive_classification() {
+        use NetworkObservation::*;
+        assert_eq!(observe_mock(vec![("/primary", "204 No Content", "", "")]), Online);
+        assert_eq!(observe_mock(vec![
+            ("/primary", "503 Service Unavailable", "", ""),
+            ("/fallback", "204 No Content", "", ""),
+        ]), Online);
+        assert_eq!(observe_mock(vec![
+            ("/primary", "302 Found", "Location: /unexpected\r\n", ""),
+            ("/fallback", "200 OK", "Set-Cookie: probe=not-retained\r\n", "arbitrary HTML"),
+            ("/portal", "302 Found", "Location: https://drcom.tyut.edu.cn:804/eportal/portal/index\r\n", ""),
+        ]), Captive);
+        assert_eq!(observe_mock(vec![
+            ("/primary", "503 Service Unavailable", "", ""),
+            ("/fallback", "503 Service Unavailable", "", ""),
+            ("/portal", "200 OK", "", "var v46ip = '192.0.2.1';"),
+        ]), Captive);
+        assert_eq!(observe_mock(vec![
+            ("/primary", "503 Service Unavailable", "", ""),
+            ("/fallback", "503 Service Unavailable", "", ""),
+            ("/portal", "200 OK", "", "unrecognized page"),
+        ]), Unknown);
+    }
+
+    #[test]
+    fn actual_http_login_reply_checks_status_and_structure() {
+        let (base, server) = mock_http(vec![
+            ("/rejected", "503 Service Unavailable", "", r#"{"result":1,"msg":"认证成功"}"#),
+            ("/login", "200 OK", "", r#"dr1004({"result":"0","msg":"密码错误，请重试"});"#),
+        ]);
+        let client = probe_client().unwrap();
+        assert!(login_reply(client.get(format!("{base}/rejected")).send().unwrap()).is_err());
+        assert_eq!(login_reply(client.get(format!("{base}/login")).send().unwrap()).unwrap(), LoginOutcome::BadPassword);
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn failed_or_cancelled_preflight_never_submits_credentials() {
+        let (base, server) = mock_http(vec![("/config", "503 Service Unavailable", "", "")]);
+        let client = probe_client().unwrap();
+        let cancelled = AtomicBool::new(false);
+        let result = authenticate_after_preflight(&cancelled, || {
+            let response = client.get(format!("{base}/config")).send()?;
+            anyhow::ensure!(response.status().is_success(), "preflight failed");
+            Ok(())
+        }, || panic!("credential submission after failed preflight"));
+        assert!(result.is_err());
+        server.join().unwrap();
+        let result = authenticate_after_preflight(&cancelled, || {
+            cancelled.store(true, Ordering::Release);
+            Ok(())
+        }, || panic!("credential submission after cancellation"));
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn cancelled_probe_does_not_contact_endpoints() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        assert_eq!(check_network_at(&probe_client().unwrap(), &[&url], &url, &AtomicBool::new(true)), NetworkObservation::Unknown);
+        assert!(matches!(listener.accept(), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock));
     }
 }
