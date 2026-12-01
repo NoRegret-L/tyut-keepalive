@@ -2,7 +2,7 @@
 
 太原理工大学校园网自动认证与保活桌面工具，基于 Rust 和 Tauri 2。官方仓库：[NoRegret-L/tyut-keepalive](https://github.com/NoRegret-L/tyut-keepalive)。
 
-> v0.5.0 为待发布开发版本，当前正式版以 Releases 为准。PR 与主分支执行 Windows、macOS、Linux 三平台 CI；正式发布仍需通过签名及真机验收。
+> v0.6.0 为待验收开发版本；已发布的 v0.5.0 为手动下载安装版，当前正式版以 Releases 为准。PR 与主分支执行 Windows、macOS、Linux 三平台 CI；正式发布仍需完成适用的签名、许可证与真机验收。
 
 ## 安装与使用
 
@@ -12,7 +12,7 @@
 | --- | --- | --- |
 | Windows x64 | MSI | 按安装器提示安装，需 WebView2 |
 | macOS Universal（Intel / Apple Silicon，开发版目标） | DMG | 拖入应用程序目录；实际兼容性和系统签名仍需验证 |
-| Linux x64 | DEB、AppImage | DEB 使用系统包管理器升级；AppImage 可使用签名更新 |
+| Linux x64 | DEB、AppImage | DEB 使用系统包管理器升级；AppImage 在配置可信更新公钥后才支持签名更新 |
 
 1. 打开应用，在连接设置中输入校园网账号和密码，保存凭据。
 2. 概览页查看实时状态、最近检测和认证时间、观测中断及在线时长。
@@ -25,10 +25,10 @@
 - 凭据保存在系统密钥库：Windows Credential Manager、macOS Keychain、Linux Secret Service。旧版应用数据目录中的 config.enc 在安全迁移并校验成功后删除；不会在迁移失败时自动回退到不安全存储。
 - 凭据清除失败时保存不含秘密的清除标记，阻止下次启动自动使用未删除的凭据；再次清除或明确保存新凭据可恢复。若应用数据目录本身不可写，无法保证标记落盘，需手工确认密钥库记录。
 - 日志位于 Tauri 应用数据目录的 telemetry 子目录；两个约 1 MiB 的 JSONL 文件轮转，界面显示最近 200 条。日志不保存账号、密码、IP、MAC 或认证请求 URL。
-- 统计是程序的网络观察结果，不等于校方服务器的登录会话统计。原始校园网探测规则可能误判。Linux 电源监听依赖 systemd-logind。
+- 统计是程序的网络观察结果，不等于校方服务器的登录会话统计。HTTPS 204 双端点探测仅证明特定服务可达，可能受校园网放行规则或外部服务故障影响。Linux 电源监听依赖 systemd-logind。
 - 后端统一处理网络变化、休眠、暂停和恢复，防止并发认证及过期任务结果覆盖状态。
 - 仅本地主窗口获准调用必要 IPC；不授权 WebView 通用通知、更新、文件系统、Shell 或远程事件发送权限。CSP 禁止远程脚本。RustSec 审计及配置检查进入 CI。
-- 校园 Portal 探测仍使用校方既有 HTTP 协议；认证请求使用 HTTPS。密钥库、真实校园网、托盘、通知及休眠恢复需要实机验证。
+- 连通性检测优先请求小米、华为 HTTPS 204 端点，不发送校园网凭据、认证 Cookie 或 MAC；外部服务可见常规连接元数据。校园 Portal 探测仍使用校方既有 HTTP 协议；认证请求使用 HTTPS。密钥库、真实校园网、托盘、通知及休眠恢复需要实机验证。
 
 ## 签名更新
 
@@ -43,7 +43,7 @@ npm run tauri -- signer generate -w ~/.tauri/tyut-keepalive.key
 
 仅将 .pub 文件内容填入 src-tauri/tauri.conf.json 的 plugins.updater.pubkey。私钥和密码应保存于 GitHub Actions Secrets（TAURI_SIGNING_PRIVATE_KEY、TAURI_SIGNING_PRIVATE_KEY_PASSWORD），不得提交或发送给他人。丢失私钥可能使既有安装无法安全升级。更新签名不是 Windows Authenticode 或 macOS Developer ID 签名的替代品。
 
-正式发布前须统一 package.json、package-lock.json、Cargo.toml、Cargo.lock、tauri.conf.json 中的应用版本，并由维护者确认发布标签。发布工作流先完成三平台严格锁定测试、RustSec 审计和公钥/标签检查，再签名构建上传草稿；更新清单包含 Windows、Linux 及 macOS 双架构后才公开 Release。当前未配置公钥、未创建标签、未进行真实签名升级测试。
+正式发布前须统一 package.json、package-lock.json、Cargo.toml、Cargo.lock、tauri.conf.json 中的应用版本，并由维护者确认发布标签。发布工作流先完成三平台严格锁定测试、RustSec 审计和公钥/标签检查，再签名构建上传草稿；更新清单包含 Windows、Linux 及 macOS 双架构后才公开 Release。v0.6.0 当前未配置可信更新公钥，尚未创建正式标签、未完成真实签名升级测试。手动安装版不提供自动更新清单或签名。
 
 ## 源码开发
 
