@@ -41,5 +41,9 @@ serde_json = "1"
 glib = { path = "vendor/glib-0.18.5" }
 tauri-plugin-power-monitor = { path = "vendor/tauri-plugin-power-monitor" }
 
+# Official headless runtime for updater integration tests only; no new crate.
+[dev-dependencies]
+tauri = { version = "2", features = ["test"] }
+
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 glib = "=0.18.5"
