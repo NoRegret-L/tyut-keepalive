@@ -1,0 +1,268 @@
+name: Windows v0.7.0 signed preview
+on:
+  push:
+    branches: [preview/v0.7.0-windows-signed]
+permissions:
+  contents: read
+concurrency:
+  group: windows-v070-preview
+  cancel-in-progress: false
+env:
+  SOURCE_SHA: ${{ github.sha }}
+jobs:
+  trust:
+    if: github.repository == 'NoRegret-L/tyut-keepalive' && github.ref == 'refs/heads/preview/v0.7.0-windows-signed' && github.actor == 'NoRegret-L' && github.triggering_actor == 'NoRegret-L' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Require exact preview identity, trusted key and signing Secrets
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          python scripts/check_security.py
+          python -c 'import json,os; c=json.load(open("src-tauri/tauri.conf.json")); assert c["identifier"]=="com.tyut.keepalive" and c["version"]=="0.7.0" and c["plugins"]["updater"]["pubkey"]; assert os.environ.get("TAURI_SIGNING_PRIVATE_KEY"), "missing signing key"'
+          python -c 'import os; assert os.environ.get("TAURI_SIGNING_PRIVATE_KEY_PASSWORD"), "missing signing key password"'
+  verify:
+    if: github.repository == 'NoRegret-L/tyut-keepalive' && github.ref == 'refs/heads/preview/v0.7.0-windows-signed' && github.actor == 'NoRegret-L' && github.triggering_actor == 'NoRegret-L' && github.event_name == 'push'
+    uses: ./.github/workflows/platform-checks.yml
+    with:
+      os: windows-latest
+      development_fast: true
+  notices:
+    if: github.repository == 'NoRegret-L/tyut-keepalive' && github.ref == 'refs/heads/preview/v0.7.0-windows-signed' && github.actor == 'NoRegret-L' && github.triggering_actor == 'NoRegret-L' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83
+        with:
+          tool: cargo-about@0.9.3
+          checksum: true
+          fallback: none
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83
+        with:
+          tool: cargo-deny@0.22.1
+          checksum: true
+          fallback: none
+      - name: Generate exact-source notices with existing governance scripts
+        shell: bash
+        run: |
+          set -euo pipefail
+          python scripts/check_security.py
+          python scripts/test_license_report.py
+          cargo deny --manifest-path src-tauri/Cargo.toml --config src-tauri/deny.toml --locked check licenses
+          output="$RUNNER_TEMP/dependency-evidence"
+          scratch="$RUNNER_TEMP/notice-checkout"
+          python scripts/dependency_inventory.py --output "$output"
+          mkdir "$scratch"
+          git archive HEAD | tar -x -C "$scratch"
+          python scripts/prepare_notice_inventory.py --checkout "$scratch"
+          cargo about generate --locked --fail --format json --manifest-path "$scratch/src-tauri/Cargo.toml" --config "$PWD/src-tauri/about.toml" --output-file "$output/cargo-about.json"
+          cmp src-tauri/Cargo.lock "$scratch/src-tauri/Cargo.lock"
+          npm ci --omit=dev --ignore-scripts
+          python scripts/stage_license_notices.py --evidence "$output"
+          git diff --exit-code
+      - uses: actions/upload-artifact@v4
+        with:
+          name: signed-release-notices
+          path: ${{ runner.temp }}/dependency-evidence/bundle-resources/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: signed-dependency-evidence
+          path: |
+            ${{ runner.temp }}/dependency-evidence/
+            !${{ runner.temp }}/dependency-evidence/bundle-resources/**
+          if-no-files-found: error
+  bundle:
+    if: github.repository == 'NoRegret-L/tyut-keepalive' && github.ref == 'refs/heads/preview/v0.7.0-windows-signed' && github.actor == 'NoRegret-L' && github.triggering_actor == 'NoRegret-L' && github.event_name == 'push'
+    needs: [trust, notices]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          shared-key: platform-release
+          cache-bin: false
+          save-if: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: signed-release-notices
+          path: src-tauri/license-evidence
+      - name: Verify production identity and notice resources
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm ci
+          npm run check:html
+          python scripts/check_security.py
+          python - <<'PY'
+          import json, hashlib, pathlib, os, tomllib
+          root = pathlib.Path("src-tauri")
+          cfg = json.loads((root / "tauri.conf.json").read_text(encoding="utf-8"))
+          assert cfg["version"] == "0.7.0" and cfg["identifier"] == "com.tyut.keepalive"
+          assert cfg["bundle"]["createUpdaterArtifacts"] is False
+          assert cfg["plugins"]["updater"]["pubkey"]
+          assert json.loads(pathlib.Path("package.json").read_text(encoding="utf-8"))["version"] == cfg["version"]
+          assert tomllib.loads((root / "Cargo.toml").read_text(encoding="utf-8"))["package"]["version"] == cfg["version"]
+          folder = root / "license-evidence"
+          assert json.loads((folder / "SOURCE-ACCESS.json").read_text(encoding="utf-8"))["commit"] == os.environ["SOURCE_SHA"]
+          expected = {}
+          for line in (folder / "SHA256SUMS.txt").read_text(encoding="utf-8").splitlines():
+              digest, name = line.split("  ", 1)
+              path = pathlib.PurePosixPath(name)
+              assert not path.is_absolute() and ".." not in path.parts and name not in expected
+              expected[name] = digest
+          actual = {p.relative_to(folder).as_posix(): hashlib.file_digest(p.open("rb"), "sha256").hexdigest() for p in folder.rglob("*") if p.is_file() and p.name != "SHA256SUMS.txt"}
+          assert expected and actual == expected
+          mapping = {"license-evidence/" + name: "licenses/" + name for name in [*sorted(expected), "SHA256SUMS.txt"]}
+          (root / "tauri.signed.generated.json").write_text(json.dumps({"bundle":{"resources":mapping,"createUpdaterArtifacts":True}}), encoding="utf-8")
+          PY
+      - name: Build and sign production installers using Tauri
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: npm run tauri -- build --config src-tauri/tauri.signed.generated.json --target x86_64-pc-windows-msvc --bundles msi -- --locked
+      - name: Collect exact installer set
+        shell: bash
+        env:
+          PLATFORM: windows
+          ARCH: x64
+          TARGET: x86_64-pc-windows-msvc
+          EXTENSIONS: msi
+        run: |
+          python - <<'PY'
+          import pathlib, os, shutil
+          base = pathlib.Path("src-tauri/target") / os.environ["TARGET"] / "release/bundle"
+          out = pathlib.Path("release-output")
+          out.mkdir()
+          for ext in os.environ["EXTENSIONS"].split(","):
+              matches = [p for p in base.rglob("*") if p.is_file() and p.suffix.lower() == "." + ext.lower()]
+              assert len(matches) == 1, (ext, matches)
+              dest = out / matches[0].name
+              shutil.copyfile(matches[0], dest)
+              assert dest.stat().st_size > 0
+          platform = os.environ["PLATFORM"]
+          suffix = {"windows":".msi", "macos":".app.tar.gz", "linux":".AppImage"}[platform]
+          signed = [p for p in base.rglob("*") if p.is_file() and p.name.endswith(suffix + ".sig")]
+          assert len(signed) == 1, signed
+          sig = signed[0]
+          payload = sig.with_name(sig.name.removesuffix(".sig"))
+          assert payload.is_file() and payload.stat().st_size and sig.stat().st_size
+          for file in (payload, sig):
+              dest = out / file.name
+              if not dest.exists():
+                  shutil.copyfile(file, dest)
+          PY
+      - name: Verify Windows MSI embedded notices
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $msi = (Get-ChildItem release-output/*.msi).FullName
+          $target = Join-Path $env:RUNNER_TEMP 'manual-msi-inspection'
+          $log = Join-Path $env:RUNNER_TEMP 'manual-msi.log'
+          New-Item -ItemType Directory -Path $target | Out-Null
+          $p = Start-Process msiexec.exe -ArgumentList "/a `"$msi`" /qn TARGETDIR=`"$target`" /l*v `"$log`"" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "MSI extraction failed: $($p.ExitCode)" }
+          python scripts/verify_license_bundle.py --resources src-tauri/license-evidence --directory "$target"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-ChildItem -Path $target -Recurse -File | ForEach-Object { $_.FullName.Substring($target.Length + 1) } | Sort-Object | Set-Content -Encoding utf8 "$env:RUNNER_TEMP/native-windows.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: preview-native-inventory-windows
+          path: ${{ runner.temp }}/native-windows.txt
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: preview-msi-unverified
+          path: release-output/
+          if-no-files-found: error
+  assemble:
+    if: github.repository == 'NoRegret-L/tyut-keepalive' && github.ref == 'refs/heads/preview/v0.7.0-windows-signed' && github.actor == 'NoRegret-L' && github.triggering_actor == 'NoRegret-L' && github.event_name == 'push'
+    needs: [trust, verify, notices, bundle]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: preview-msi-unverified
+          path: release-output
+      - uses: actions/download-artifact@v4
+        with:
+          name: signed-release-notices
+          path: notices
+      - name: Verify MSI actual signature, source notices and checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y minisign
+          (cd notices && sha256sum -c SHA256SUMS.txt)
+          python - <<'PY'
+          import base64, json, os, pathlib, subprocess, tempfile
+          out = pathlib.Path("release-output")
+          files = list(out.iterdir())
+          msi = [p for p in files if p.is_file() and p.suffix.lower()==".msi"]
+          assert len(msi)==1
+          msi = msi[0]
+          sig = msi.with_name(msi.name+".sig")
+          assert set(files)=={msi,sig} and msi.stat().st_size>0
+          cfg=json.load(open("src-tauri/tauri.conf.json"))
+          assert cfg["version"]=="0.7.0" and cfg["identifier"]=="com.tyut.keepalive"
+          assert json.load(open("notices/SOURCE-ACCESS.json"))["commit"]==os.environ["SOURCE_SHA"]
+          raw=base64.b64decode(sig.read_text(encoding="ascii").strip(),validate=True)
+          comments=[s for s in raw.decode("utf-8").splitlines() if s.startswith("trusted comment:")]
+          assert len(comments)==1 and "version:0.7.0" in comments[0].split("\t")
+          with tempfile.TemporaryDirectory() as temp:
+              key=pathlib.Path(temp)/"key.pub"
+              signature=pathlib.Path(temp)/"signature.minisig"
+              key.write_bytes(base64.b64decode(cfg["plugins"]["updater"]["pubkey"],validate=True))
+              signature.write_bytes(raw)
+              subprocess.run(["minisign","-V","-m",str(msi.resolve()),"-p",str(key),"-x",str(signature)],check=True)
+          (out/"BUILD-INFO.txt").write_text("channel=windows-preview\nversion=0.7.0\nsource="+os.environ["SOURCE_SHA"]+"\nidentifier=com.tyut.keepalive\nupdater_signature=verified\nsystem_code_signing=not_configured\nrelease_published=false\n",encoding="utf-8")
+          print("MSI verified against enrolled production updater public key; signed version 0.7.0.")
+          PY
+          tar -czf release-output/THIRD-PARTY-NOTICES-AND-SOURCES.tar.gz -C notices .
+          (cd release-output && sha256sum ./* > ../SHA256SUMS.txt && mv ../SHA256SUMS.txt . && sha256sum -c SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TYUT-Keepalive-v0.7.0-windows-x64-signed-preview
+          path: release-output/
+          if-no-files-found: error
+          retention-days: 14
