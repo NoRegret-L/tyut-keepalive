@@ -5,6 +5,8 @@ fn main() {
         tauri_build::Attributes::new().app_manifest(
             tauri_build::AppManifest::new().commands(&[
                 "get_status",
+                "get_dns_servers",
+                "set_dns_servers",
                 "get_telemetry",
                 "set_notifications",
                 "reconnect",

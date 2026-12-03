@@ -19,6 +19,7 @@ REQUIRED_IDS = [
     "authCount", "outageCount", "onlineDuration", "statsDate", "storageStatus",
     "pauseToggle", "historyList", "logFilter", "logKind", "logSearch",
     "generateDiagnostic", "copyDiagnostic", "diagnosticText", "checkUpdate", "installUpdate",
+    "dnsServers", "addDnsServer", "saveDnsServers", "dnsStatus",
 ]
 
 

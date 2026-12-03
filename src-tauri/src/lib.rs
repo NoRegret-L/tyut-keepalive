@@ -113,6 +113,8 @@ pub fn run() {
     let app = app.manage(shared.clone())
         .invoke_handler(tauri::generate_handler![
             commands::get_status,
+            commands::get_dns_servers,
+            commands::set_dns_servers,
             commands::get_telemetry,
             commands::set_notifications,
             commands::reconnect,

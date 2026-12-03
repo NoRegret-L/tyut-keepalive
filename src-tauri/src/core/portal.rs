@@ -384,7 +384,27 @@ fn authenticate_after_preflight(
     submit()
 }
 
-pub(crate) fn attempt_login(resources: &mut NetworkResources, credentials: &Credentials, mac_override: Option<&str>, cancelled: &Cancellation) -> Result<(LoginOutcome, NetworkObservation)> {
+fn custom_dns_or_system(
+    result: Result<Vec<Ipv4Addr>>,
+    cancelled: &Cancellation,
+) -> Result<Option<Vec<Ipv4Addr>>> {
+    match result {
+        Ok(addresses) => Ok(Some(addresses)),
+        Err(error) if cancelled.is_cancelled() => Err(error),
+        Err(_) => {
+            log("自定义 DNS 全部失败或未配置，回退系统 DNS");
+            Ok(None)
+        }
+    }
+}
+
+pub(crate) fn attempt_login(
+    resources: &mut NetworkResources,
+    credentials: &Credentials,
+    mac_override: Option<&str>,
+    cancelled: &Cancellation,
+    dns_servers: &[IpAddr],
+) -> Result<(LoginOutcome, NetworkObservation)> {
     anyhow::ensure!(!cancelled.is_cancelled(), "认证任务已取消");
     let ip = local_ip()?;
     let mac = match mac_override {
@@ -392,13 +412,10 @@ pub(crate) fn attempt_login(resources: &mut NetworkResources, credentials: &Cred
         None => local_mac(ip)?,
     };
     log("已获取本机网络接口信息");
-    let resolved_ips = match resources.dns.resolve(cancelled) {
-        Ok(ips) => Some(ips),
-        Err(_) => {
-            log("校园 DNS 不可用，改用系统 DNS");
-            None
-        }
-    };
+    let resolved_ips = custom_dns_or_system(
+        resources.dns.resolve(cancelled, dns_servers),
+        cancelled,
+    )?;
     anyhow::ensure!(!cancelled.is_cancelled(), "认证任务已取消");
     let client = client(resolved_ips)?;
     // Portal discovery is advisory; a missing or unfamiliar page must not
@@ -437,6 +454,25 @@ pub(crate) fn attempt_login(resources: &mut NetworkResources, credentials: &Cred
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn custom_dns_failure_falls_back_to_system_dns_but_cancellation_does_not() {
+        let addresses = vec![Ipv4Addr::new(192, 0, 2, 10)];
+        assert_eq!(
+            custom_dns_or_system(Ok(addresses.clone()), &Cancellation::new()).unwrap(),
+            Some(addresses)
+        );
+        assert_eq!(
+            custom_dns_or_system(Err(anyhow::anyhow!("DNS timeout")), &Cancellation::new()).unwrap(),
+            None
+        );
+        let cancelled = Cancellation::new();
+        cancelled.cancel();
+        assert!(custom_dns_or_system(
+            Err(anyhow::anyhow!("DNS query cancelled")),
+            &cancelled,
+        ).is_err());
+    }
 
     #[test]
     fn login_status_is_conservative_for_timeout() {

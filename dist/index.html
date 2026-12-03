@@ -119,6 +119,16 @@
           </div>
         </article>
         <article class="card settings-card">
+          <h3>校园 DNS 服务器</h3>
+          <p class="muted">按列表顺序查询校园网认证域名。自定义 DNS 全部失败后自动回退系统 DNS；不修改操作系统的 DNS 设置。最多配置 4 个 IPv4 或 IPv6 地址，清空列表表示仅使用系统 DNS。</p>
+          <div id="dnsServers" class="dns-server-list" aria-label="校园 DNS 服务器列表"></div>
+          <div class="actions dns-actions">
+            <button id="addDnsServer" type="button" disabled>添加 DNS</button>
+            <button id="saveDnsServers" class="primary" type="button" disabled>保存 DNS</button>
+          </div>
+          <p id="dnsStatus" class="muted" role="status" aria-live="polite">正在读取 DNS 设置</p>
+        </article>
+        <article class="card settings-card">
           <h3>校园网凭据</h3>
           <p class="muted">凭据写入系统安全存储，保存后不会在界面中回显密码。</p>
           <form id="credentials">

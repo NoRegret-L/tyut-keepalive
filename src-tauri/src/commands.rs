@@ -2,12 +2,21 @@
 
 use tauri::{AppHandle, Manager, State};
 
-use crate::{core::config, state::{Event, Scheduler}, SharedStatus};
+use crate::{core::{config, dns}, state::{Event, Scheduler}, SharedStatus};
 
 #[tauri::command]
 pub(crate) fn get_status(status: State<'_, SharedStatus>) -> Result<serde_json::Value, String> {
     let guard = status.lock().map_err(|_| "状态锁被占用".to_string())?;
     serde_json::to_value(guard.clone()).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub(crate) fn get_dns_servers(app: AppHandle) -> Result<Vec<String>, String> {
+    let path = app.path().app_data_dir()
+        .map_err(|error| error.to_string())?
+        .join("settings.json");
+    let servers = dns::load_servers(&path).unwrap_or_else(|_| dns::default_servers());
+    Ok(servers.into_iter().map(|server| server.to_string()).collect())
 }
 
 #[tauri::command]
@@ -35,6 +44,17 @@ pub(crate) async fn set_paused(scheduler: State<'_, Scheduler>, paused: bool) ->
     scheduler.send(Event::SetPaused(paused, Some(tx)))?;
     wait_reply(rx).await
 }
+#[tauri::command]
+pub(crate) async fn set_dns_servers(
+    scheduler: State<'_, Scheduler>,
+    servers: Vec<String>,
+) -> Result<(), String> {
+    let servers = dns::parse_servers(&servers).map_err(|error| error.to_string())?;
+    let (tx, rx) = std::sync::mpsc::channel();
+    scheduler.send(Event::SetDnsServers(servers, tx))?;
+    wait_reply(rx).await
+}
+
 #[tauri::command]
 pub(crate) async fn reset_credentials(scheduler: State<'_, Scheduler>) -> Result<(), String> {
     let (tx, rx) = std::sync::mpsc::channel();

@@ -15,6 +15,10 @@ let currentStatus = null;
 let scheduleReceivedAt = 0;
 let countdownTimer = null;
 let currentPage = "overview";
+let dnsServers = [];
+let savedDnsServers = [];
+let dnsSettingsLoaded = false;
+const MAX_DNS_SERVERS = 4;
 const setText = (id, value) => updateProperty($(id), "textContent", String(value));
 function stopCountdownTimer() {
   if (countdownTimer !== null) clearInterval(countdownTimer);
@@ -88,6 +92,55 @@ $("theme").addEventListener("change", () => {
   applyTheme($("theme").value);
   if (!saveTheme(storage, $("theme").value)) notice("主题已切换，但无法保存偏好设置", true);
 });
+function updateDnsControls() {
+  const canEdit = ready && !busy && !updateBusy && dnsSettingsLoaded;
+  $("addDnsServer").disabled = !canEdit || dnsServers.length >= MAX_DNS_SERVERS;
+  const unchanged = JSON.stringify(dnsServers.map(server => server.trim())) === JSON.stringify(savedDnsServers);
+  const hasBlank = dnsServers.some(server => !server.trim());
+  $("saveDnsServers").disabled = !canEdit || unchanged || hasBlank;
+  for (const input of $("dnsServers").querySelectorAll("input[data-dns-index]")) {
+    input.disabled = !canEdit;
+  }
+  for (const button of $("dnsServers").querySelectorAll("button[data-remove-dns]")) {
+    button.disabled = !canEdit;
+  }
+}
+function renderDnsServers() {
+  const list = $("dnsServers");
+  const fragment = document.createDocumentFragment();
+  if (!dnsServers.length) {
+    const empty = document.createElement("p");
+    empty.className = "muted";
+    empty.textContent = "未配置自定义 DNS，将直接使用系统 DNS。";
+    fragment.append(empty);
+  }
+  dnsServers.forEach((server, index) => {
+    const row = document.createElement("div");
+    row.className = "dns-server-row";
+    const label = document.createElement("label");
+    label.className = "field";
+    label.textContent = "DNS " + (index + 1);
+    const input = document.createElement("input");
+    input.type = "text";
+    input.inputMode = "text";
+    input.autocomplete = "off";
+    input.spellcheck = false;
+    input.placeholder = "例如 202.207.240.225";
+    input.value = server;
+    input.dataset.dnsIndex = String(index);
+    input.setAttribute("aria-label", "DNS " + (index + 1) + " IP 地址");
+    label.append(input);
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "quiet";
+    remove.textContent = "删除";
+    remove.dataset.removeDns = String(index);
+    row.append(label, remove);
+    fragment.append(row);
+  });
+  list.replaceChildren(fragment);
+  updateDnsControls();
+}
 function updateControls() {
   for (const id of controls) $(id).disabled = !ready || busy || updateBusy || (id === "autostart" && !autostartKnown);
   $("notifications").disabled = !ready || busy || updateBusy || !telemetryKnown;
@@ -99,6 +152,7 @@ function updateControls() {
   $("pauseToggle").disabled = !ready || busy || updateBusy || !currentStatus;
   setText("pauseToggle", policy.paused ? "恢复保活" : "暂停保活");
   $("reconnect").disabled = !ready || busy || updateBusy || !policy.reconnect;
+  updateDnsControls();
 }
 function paintStatus() {
   if (!currentStatus || document.hidden || currentPage !== "overview") return;
@@ -222,6 +276,26 @@ async function refreshAutostart() {
     autostartKnown = false;
   } finally { updateControls(); }
 }
+async function refreshDnsServers() {
+  try {
+    const servers = await invoke("get_dns_servers");
+    if (!Array.isArray(servers) || !servers.every(server => typeof server === "string")) {
+      throw Error("后台返回的 DNS 配置格式无效");
+    }
+    dnsServers = [...servers];
+    savedDnsServers = [...servers];
+    dnsSettingsLoaded = true;
+    renderDnsServers();
+    $("dnsStatus").textContent = servers.length
+      ? "已加载 " + servers.length + " 个 DNS；全部失败时自动回退系统 DNS。"
+      : "当前使用系统 DNS。";
+  } catch (error) {
+    dnsSettingsLoaded = false;
+    $("dnsStatus").textContent = "读取 DNS 设置失败：" + String(error);
+    renderDnsServers();
+  }
+  updateDnsControls();
+}
 async function refresh() {
   if (!ready || busy) return;
   try { await Promise.all([refreshStatus(), refreshAutostart(), refreshTelemetry()]); }
@@ -234,6 +308,46 @@ async function action(fn) {
   try { await fn(); } catch (error) { notice(String(error), true); }
   finally { busy = false; updateControls(); }
 }
+$("dnsServers").addEventListener("input", event => {
+  const input = event.target;
+  if (input.dataset.dnsIndex === undefined) return;
+  const index = Number(input.dataset.dnsIndex);
+  if (Number.isInteger(index) && index >= 0 && index < dnsServers.length) {
+    dnsServers[index] = input.value;
+    updateDnsControls();
+  }
+});
+$("dnsServers").addEventListener("click", event => {
+  const button = event.target.closest?.("[data-remove-dns]");
+  if (!button) return;
+  const index = Number(button.dataset.removeDns);
+  if (!Number.isInteger(index) || index < 0 || index >= dnsServers.length) return;
+  dnsServers.splice(index, 1);
+  renderDnsServers();
+});
+$("addDnsServer").addEventListener("click", () => {
+  if (!ready || busy || updateBusy || dnsServers.length >= MAX_DNS_SERVERS) return;
+  dnsServers.push("");
+  renderDnsServers();
+  $("dnsServers").querySelector('input[data-dns-index="' + (dnsServers.length - 1) + '"]')?.focus();
+});
+$("saveDnsServers").addEventListener("click", () => action(async () => {
+  const servers = dnsServers.map(server => server.trim());
+  if (servers.some(server => !server)) throw Error("请填写或删除空白 DNS 地址");
+  try {
+    await invoke("set_dns_servers", { servers });
+  } catch (error) {
+    $("dnsStatus").textContent = String(error);
+    throw error;
+  }
+  dnsServers = servers;
+  savedDnsServers = [...servers];
+  renderDnsServers();
+  $("dnsStatus").textContent = servers.length
+    ? "DNS 配置已保存；后台正在重新检查网络，失败时会回退系统 DNS。"
+    : "DNS 配置已清空，后台将直接使用系统 DNS。";
+  notice("校园 DNS 设置已保存");
+}));
 $("generateDiagnostic").addEventListener("click", () => action(async () => {
   $("diagnosticText").value = "";
   $("diagnosticStatus").textContent = "正在读取本地快照";
@@ -390,7 +504,7 @@ async function init() {
     ready = true;
     $("serviceText").textContent = "后台服务已连接";
     updateControls();
-    await Promise.all([refreshAutostart(), refreshTelemetry()]);
+    await Promise.all([refreshAutostart(), refreshTelemetry(), refreshDnsServers()]);
     void initUpdates();
     try {
       const version = await tauri.app?.getVersion?.();

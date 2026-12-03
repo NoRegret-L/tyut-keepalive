@@ -1,14 +1,103 @@
 // SPDX-License-Identifier: MPL-2.0
 
 use anyhow::{bail, Context, Result};
+use serde::{Deserialize, Serialize};
 use std::{
-    net::{Ipv4Addr, UdpSocket},
+    collections::HashSet,
+    fs::{self, OpenOptions},
+    io::Write,
+    net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket},
+    path::Path,
     time::{Duration, Instant},
 };
 
 use crate::{core::cancel::Cancellation, log, LOGIN_DOMAIN};
 
-const CAMPUS_DNS: [&str; 2] = ["202.207.240.225", "202.207.247.227"];
+// Four sequential servers keep worst-case DNS wait below the 15-second
+// authentication HTTP timeout (2 seconds per upstream).
+const MAX_DNS_SERVERS: usize = 4;
+const DNS_TIMEOUT: Duration = Duration::from_secs(2);
+
+pub(crate) fn default_servers() -> Vec<IpAddr> {
+    vec![
+        IpAddr::V4(Ipv4Addr::new(202, 207, 240, 225)),
+        IpAddr::V4(Ipv4Addr::new(202, 207, 247, 227)),
+    ]
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct StoredDnsSettings {
+    #[serde(default = "default_servers")]
+    servers: Vec<IpAddr>,
+}
+
+pub(crate) fn validate_servers(servers: &[IpAddr]) -> Result<()> {
+    anyhow::ensure!(servers.len() <= MAX_DNS_SERVERS, "最多配置 {MAX_DNS_SERVERS} 个 DNS 服务器");
+    let mut unique = HashSet::new();
+    for server in servers {
+        anyhow::ensure!(
+            !server.is_unspecified()
+                && !server.is_multicast()
+                && *server != IpAddr::V4(Ipv4Addr::BROADCAST),
+            "DNS 服务器必须使用有效的单播 IP 地址"
+        );
+        anyhow::ensure!(unique.insert(*server), "DNS 服务器地址不能重复");
+    }
+    Ok(())
+}
+
+pub(crate) fn parse_servers(values: &[String]) -> Result<Vec<IpAddr>> {
+    let servers = values
+        .iter()
+        .map(|value| {
+            value
+                .trim()
+                .parse::<IpAddr>()
+                .with_context(|| format!("DNS 地址无效：{value}"))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    validate_servers(&servers)?;
+    Ok(servers)
+}
+
+pub(crate) fn load_servers(path: &Path) -> Result<Vec<IpAddr>> {
+    let raw = match fs::read_to_string(path) {
+        Ok(raw) => raw,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(default_servers()),
+        Err(error) => return Err(error.into()),
+    };
+    let settings: StoredDnsSettings =
+        serde_json::from_str(&raw).context("DNS 配置文件格式无效")?;
+    validate_servers(&settings.servers)?;
+    Ok(settings.servers)
+}
+
+pub(crate) fn save_servers(path: &Path, servers: &[IpAddr]) -> Result<()> {
+    validate_servers(servers)?;
+    let parent = path.parent().context("DNS 配置目录无效")?;
+    fs::create_dir_all(parent)?;
+    let raw = serde_json::to_vec_pretty(&StoredDnsSettings {
+        servers: servers.to_vec(),
+    })?;
+    let temporary = path.with_file_name(format!("settings-{}.tmp", rand::random::<u64>()));
+    let mut file = OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .open(&temporary)?;
+    file.write_all(&raw)?;
+    file.sync_all()?;
+    drop(file);
+    // Windows rename does not replace an existing destination.
+    #[cfg(windows)]
+    if path.exists() {
+        fs::remove_file(path)?;
+    }
+    fs::rename(&temporary, path)?;
+    #[cfg(unix)]
+    fs::File::open(parent)?.sync_all()?;
+    Ok(())
+}
 
 fn get_u16(data: &[u8], offset: usize) -> Result<u16> {
     let bytes = data.get(offset..offset + 2).context("DNS 数据被截断")?;
@@ -106,7 +195,7 @@ fn direct_answer_ttl(data: &[u8], question: &[u8]) -> Option<Duration> {
     Some(Duration::from_secs(minimum as u64))
 }
 
-fn query_campus_dns(server: &str, host: &str) -> Result<(Vec<Ipv4Addr>, Option<Duration>)> {
+fn query_campus_dns(server: IpAddr, host: &str) -> Result<(Vec<Ipv4Addr>, Option<Duration>)> {
     let id: u16 = rand::random();
     let mut packet = Vec::new();
     packet.extend_from_slice(&id.to_be_bytes());
@@ -121,10 +210,11 @@ fn query_campus_dns(server: &str, host: &str) -> Result<(Vec<Ipv4Addr>, Option<D
         packet.extend_from_slice(part.as_bytes());
     }
     packet.extend_from_slice(&[0, 0, 1, 0, 1]);
-    let socket = UdpSocket::bind("0.0.0.0:0")?;
-    socket.set_read_timeout(Some(Duration::from_secs(2)))?;
-    socket.set_write_timeout(Some(Duration::from_secs(2)))?;
-    socket.connect(format!("{server}:53"))?;
+    let bind_address = if server.is_ipv4() { "0.0.0.0:0" } else { "[::]:0" };
+    let socket = UdpSocket::bind(bind_address)?;
+    socket.set_read_timeout(Some(DNS_TIMEOUT))?;
+    socket.set_write_timeout(Some(DNS_TIMEOUT))?;
+    socket.connect(SocketAddr::new(server, 53))?;
     socket.send(&packet)?;
     let mut buf = [0_u8; 4096];
     let len = socket.recv(&mut buf)?;
@@ -132,21 +222,27 @@ fn query_campus_dns(server: &str, host: &str) -> Result<(Vec<Ipv4Addr>, Option<D
     Ok((parse_dns_response(data, id)?, direct_answer_ttl(data, &packet[12..])))
 }
 
-fn campus_host_ips(cancelled: &Cancellation) -> Result<(Vec<Ipv4Addr>, Option<Duration>)> {
+fn campus_host_ips(
+    cancelled: &Cancellation,
+    servers: &[IpAddr],
+) -> Result<(Vec<Ipv4Addr>, Option<Duration>)> {
     let mut errors = Vec::new();
-    for server in CAMPUS_DNS {
+    for server in servers.iter().copied() {
         anyhow::ensure!(!cancelled.is_cancelled(), "DNS 查询已取消");
         let response = query_campus_dns(server, LOGIN_DOMAIN);
         anyhow::ensure!(!cancelled.is_cancelled(), "DNS 查询已取消");
         match response {
             Ok(addresses) => {
-                log("校园 DNS 解析成功");
+                log("自定义校园 DNS 解析成功");
                 return Ok(addresses);
             }
             Err(error) => errors.push(format!("{server}: {error:#}")),
         }
     }
-    bail!("校园 DNS 解析失败：{}", errors.join("; "))
+    if errors.is_empty() {
+        bail!("未配置自定义 DNS 服务器");
+    }
+    bail!("自定义 DNS 解析失败：{}", errors.join("; "))
 }
 
 // A single positive entry scoped to the current network context.
@@ -167,11 +263,15 @@ impl DnsCache {
         self.entry = ttl.filter(|ttl| !ttl.is_zero()).and_then(|ttl| started.checked_add(ttl))
             .map(|end| (end, addresses.to_vec()));
     }
-    pub(crate) fn resolve(&mut self, cancelled: &Cancellation) -> Result<Vec<Ipv4Addr>> {
+    pub(crate) fn resolve(
+        &mut self,
+        cancelled: &Cancellation,
+        servers: &[IpAddr],
+    ) -> Result<Vec<Ipv4Addr>> {
         anyhow::ensure!(!cancelled.is_cancelled(), "DNS 查询已取消");
         let started = Instant::now();
         if let Some(addresses) = self.get(started) { return Ok(addresses); }
-        let (addresses, ttl) = campus_host_ips(cancelled)?;
+        let (addresses, ttl) = campus_host_ips(cancelled, servers)?;
         self.remember(started, &addresses, ttl);
         Ok(addresses)
     }
@@ -180,6 +280,59 @@ impl DnsCache {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct TempSettings(std::path::PathBuf);
+    impl TempSettings {
+        fn new() -> Self {
+            let path = std::env::temp_dir().join(format!(
+                "tyut-dns-settings-{}-{}", std::process::id(), rand::random::<u64>()
+            ));
+            fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+        fn file(&self) -> std::path::PathBuf { self.0.join("settings.json") }
+    }
+    impl Drop for TempSettings {
+        fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); }
+    }
+
+    #[test]
+    fn defaults_match_the_two_campus_resolvers_in_priority_order() {
+        assert_eq!(
+            default_servers(),
+            vec![
+                IpAddr::V4(Ipv4Addr::new(202, 207, 240, 225)),
+                IpAddr::V4(Ipv4Addr::new(202, 207, 247, 227)),
+            ]
+        );
+    }
+
+    #[test]
+    fn dns_settings_validate_and_round_trip_ipv4_ipv6_and_system_only_mode() {
+        let temp = TempSettings::new();
+        let path = temp.file();
+        assert_eq!(load_servers(&path).unwrap(), default_servers());
+        let servers = parse_servers(&[
+            "1.1.1.1".into(),
+            "2001:4860:4860::8888".into(),
+        ]).unwrap();
+        save_servers(&path, &servers).unwrap();
+        assert_eq!(load_servers(&path).unwrap(), servers);
+        save_servers(&path, &[]).unwrap();
+        assert!(load_servers(&path).unwrap().is_empty());
+    }
+
+    #[test]
+    fn dns_settings_reject_duplicates_invalid_addresses_and_too_many_servers() {
+        assert!(parse_servers(&["1.1.1.1".into(), "1.1.1.1".into()]).is_err());
+        assert!(parse_servers(&["not-an-ip".into()]).is_err());
+        assert!(parse_servers(&["0.0.0.0".into()]).is_err());
+        assert!(parse_servers(&[
+            "1.1.1.1".into(), "8.8.8.8".into(), "9.9.9.9".into(),
+            "4.4.4.4".into(), "208.67.222.222".into(),
+        ]).is_err());
+        assert!(validate_servers(&[]).is_ok());
+    }
 
     #[test]
     fn parse_dns_a_record() {

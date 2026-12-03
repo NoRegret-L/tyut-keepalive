@@ -10,6 +10,8 @@
     "core:event:allow-unlisten",
     "core:app:allow-version",
     "allow-get-status",
+    "allow-get-dns-servers",
+    "allow-set-dns-servers",
     "allow-get-telemetry",
     "allow-set-notifications",
     "allow-reconnect",

@@ -3,12 +3,13 @@
 use anyhow::Result;
 use serde::Serialize;
 use std::{
+    net::IpAddr,
     sync::{atomic::{AtomicBool, Ordering}, mpsc::{self, Receiver, RecvTimeoutError, Sender}, Arc, Mutex},
     thread,
     time::{Duration, Instant},
 };
 use tauri::{AppHandle, Emitter, Listener, Manager};
-use crate::core::{cancel::Cancellation, config, credentials, portal};
+use crate::core::{cancel::Cancellation, config, credentials, dns, portal};
 
 const WATCH_INTERVAL: Duration = Duration::from_secs(600);
 const RETRY_INITIAL: Duration = Duration::from_secs(10);
@@ -95,6 +96,7 @@ pub(crate) enum Event {
     Suspend,
     Wake,
     NetworkChanged,
+    SetDnsServers(Vec<IpAddr>, Reply),
     Save(config::Credentials, Reply),
     Clear(Reply),
     Finished { generation: u64, task: Task, outcome: Outcome },
@@ -202,7 +204,15 @@ fn recovery_schedule(task: Task, outcome: Outcome, retry: Duration) -> (Task, Du
     }
 }
 
-fn launch(tx: Sender<Event>, generation: u64, task: Task, value: config::Credentials, cancelled: Arc<Cancellation>, resources: Arc<Mutex<portal::NetworkResources>>) {
+fn launch(
+    tx: Sender<Event>,
+    generation: u64,
+    task: Task,
+    value: config::Credentials,
+    cancelled: Arc<Cancellation>,
+    dns_servers: Vec<IpAddr>,
+    resources: Arc<Mutex<portal::NetworkResources>>,
+) {
     thread::spawn(move || {
         let outcome = (|| -> Result<Outcome> {
             anyhow::ensure!(!cancelled.is_cancelled(), "任务已取消");
@@ -215,7 +225,9 @@ fn launch(tx: Sender<Event>, generation: u64, task: Task, value: config::Credent
                     return Ok(Outcome::Checked(observation));
                 }
             }
-            let (result, observation) = match portal::attempt_login(&mut resources, &value, None, &cancelled) {
+            let (result, observation) = match portal::attempt_login(
+                &mut resources, &value, None, &cancelled, &dns_servers,
+            ) {
                 Ok(outcome) => outcome,
                 Err(error) => {
                     resources.clear_failed_auth();
@@ -233,6 +245,7 @@ pub(crate) fn start_worker(app: AppHandle, shared: SharedStatus) -> Result<()> {
     let dir = app.path().app_data_dir()?;
     std::fs::create_dir_all(&dir)?;
     let legacy = dir.join("config.enc");
+    let dns_settings = dir.join("settings.json");
     let (tx, rx) = mpsc::channel();
     app.manage(Scheduler(tx.clone()));
     // Listen in Rust, independent of the WebView and its visibility.
@@ -255,6 +268,13 @@ pub(crate) fn start_worker(app: AppHandle, shared: SharedStatus) -> Result<()> {
         }) {
             Ok(handle) => Some(handle),
             Err(_) => { crate::log("网络事件监听不可用，保留定时检查"); None }
+        };
+        let mut dns_servers = match dns::load_servers(&dns_settings) {
+            Ok(servers) => servers,
+            Err(_) => {
+                crate::log("DNS 配置读取失败，暂时使用内置 DNS 服务器");
+                dns::default_servers()
+            }
         };
         let mut status = Status {
             account: "未配置".into(),
@@ -306,7 +326,10 @@ pub(crate) fn start_worker(app: AppHandle, shared: SharedStatus) -> Result<()> {
                     publish(&app, &shared, &mut status, state, message);
                     let cancelled = Arc::new(Cancellation::new());
                     cancellation = Some(cancelled.clone());
-                    launch(tx.clone(), generation, task, value, cancelled, resources.clone());
+                    launch(
+                        tx.clone(), generation, task, value, cancelled,
+                        dns_servers.clone(), resources.clone(),
+                    );
                 }
                 Ok(Event::Reconnect) => {
                     if !gate.manual(active.is_some()) {
@@ -368,6 +391,29 @@ pub(crate) fn start_worker(app: AppHandle, shared: SharedStatus) -> Result<()> {
                     next = due(Task::Check, Duration::ZERO);
                     crate::telemetry::context_changed(&app, crate::telemetry::Kind::NetworkChanged);
                     publish(&app, &shared, &mut status, ConnectionState::Checking, "网络接口变化，重新检查");
+                }
+                Ok(Event::SetDnsServers(servers, reply)) => {
+                    let result = dns::save_servers(&dns_settings, &servers)
+                        .map_err(|error| error.to_string());
+                    if result.is_ok() {
+                        dns_servers = servers;
+                        invalidate(&mut generation, &cancellation);
+                        resources = Arc::new(Mutex::new(portal::NetworkResources::default()));
+                        next = None;
+                        status.schedule = None;
+                        if gate.automatic(active.is_some()) {
+                            retry = RETRY_INITIAL;
+                            next = due(Task::Check, Duration::ZERO);
+                            publish(
+                                &app, &shared, &mut status,
+                                ConnectionState::Checking,
+                                "DNS 配置已保存，正在重新检查网络",
+                            );
+                        } else {
+                            publish_gate(&app, &shared, &mut status, &gate, idle, active.is_some());
+                        }
+                    }
+                    let _ = reply.send(result);
                 }
                 Ok(Event::Save(value, reply)) => {
                     // Invalidate results from prior credentials before touching storage.

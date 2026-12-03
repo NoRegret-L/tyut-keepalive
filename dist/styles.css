@@ -196,3 +196,12 @@ main > section { gap: var(--space-2); }
   .detail-list, .log-filters, .history-list li { grid-template-columns: minmax(0, 1fr); }
   .history-list time { grid-column: 1; grid-row: 2; }
 }
+
+
+/* Custom campus DNS list: ordered, editable, and usable on narrow windows. */
+.dns-server-list { display: grid; gap: var(--space-2); margin: var(--space-3) 0; }
+.dns-server-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-2); align-items: end; }
+.dns-server-row .field { min-width: 0; }
+.dns-server-row input { width: 100%; padding: 9px 12px; font-family: ui-monospace, monospace; }
+.dns-server-row button { min-width: 64px; }
+.dns-actions { grid-template-columns: 1fr 1fr; }
