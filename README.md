@@ -39,6 +39,12 @@ tyut-keepalive-cli verify-update ./TYUT-Keepalive-CLI-v<新版本>-linux-x64.deb
 sudo apt install ./TYUT-Keepalive-CLI-v<新版本>-linux-x64.deb
 ```
 
+首次安装时，可用 Release 中的校验清单验证下载文件：
+
+```sh
+grep -F 'TYUT-Keepalive-CLI-vX.Y.Z-linux-x64.deb' SHA256SUMS.txt | sha256sum -c -
+```
+
 由于不配置 TYUT APT 软件源，`sudo apt upgrade` 不会自动发现本项目的新版本。
 升级时下载新的 DEB，再执行 `sudo apt install ./新版本.deb`。卸载使用
 `sudo apt remove tyut-keepalive-cli`；用户目录中的账号配置和日志不会由包管理器删除。
