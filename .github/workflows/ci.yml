@@ -31,11 +31,16 @@ jobs:
       - name: Install CLI-only build prerequisites
         run: |
           apt-get update
-          apt-get install -y ca-certificates curl git build-essential pkg-config cmake libdbus-1-dev python3 binutils
+          apt-get install -y ca-certificates curl git build-essential pkg-config cmake libdbus-1-dev python3 binutils dpkg-dev
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83
+        with:
+          tool: cargo-deb@3.8.0
+          checksum: true
+          fallback: none
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
@@ -71,6 +76,26 @@ jobs:
           mkdir -p src-tauri/binaries
           cp src-tauri/target/release/tyut-keepalive-cli src-tauri/binaries/tyut-keepalive-cli-x86_64-unknown-linux-gnu
           python3 scripts/package_cli.py --target x86_64-unknown-linux-gnu --output cli-output
+      - name: Build and install-test local Debian package
+        shell: bash
+        run: |
+          set -euo pipefail
+          install -m 644 LICENSE src-tauri/crates/cli/LICENSE
+          tar -czf src-tauri/crates/cli/THIRD-PARTY-NOTICES-AND-SOURCES.tar.gz LICENSE LICENSING.md
+          version="$(python3 -c 'import tomllib; print(tomllib.load(open("src-tauri/crates/cli/Cargo.toml", "rb"))["package"]["version"])')"
+          deb="$RUNNER_TEMP/TYUT-Keepalive-CLI-v${version}-linux-x64.deb"
+          cargo deb --manifest-path src-tauri/crates/cli/Cargo.toml --no-build --output "$deb"
+          test -s "$deb"
+          test "$(dpkg-deb -f "$deb" Package)" = "tyut-keepalive-cli"
+          test "$(dpkg-deb -f "$deb" Version)" = "${version}-1"
+          test "$(dpkg-deb -f "$deb" Architecture)" = "amd64"
+          dpkg-deb --contents "$deb" | grep -F "usr/bin/tyut-keepalive-cli"
+          apt-get install -y "$deb"
+          tyut-keepalive-cli --version | grep -F "$version"
+          dpkg-query -W -f='${Status}\n' tyut-keepalive-cli | grep -Fx 'install ok installed'
+          apt-get remove -y tyut-keepalive-cli
+          test ! -e /usr/bin/tyut-keepalive-cli
+          rm -f src-tauri/crates/cli/LICENSE src-tauri/crates/cli/THIRD-PARTY-NOTICES-AND-SOURCES.tar.gz
       - name: Upload compatibility evidence (not a release)
         uses: actions/upload-artifact@v4
         with:
