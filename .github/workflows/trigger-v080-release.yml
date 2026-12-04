@@ -1,0 +1,70 @@
+name: Trigger v0.8.0 signed release
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/trigger-v080-release.yml'
+permissions:
+  contents: read
+concurrency:
+  group: trigger-v080-release
+  cancel-in-progress: false
+jobs:
+  tag-and-dispatch:
+    if: github.repository == 'NoRegret-L/tyut-keepalive' && github.ref == 'refs/heads/main' && github.actor == 'NoRegret-L' && github.triggering_actor == 'NoRegret-L'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: NoRegret-L/tyut-keepalive
+      RELEASE_TAG: v0.8.0
+      SOURCE_SHA: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Verify exact release source and versions
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          python - <<'PY'
+          import json, os, pathlib, tomllib
+          root = pathlib.Path(".")
+          expected = os.environ["RELEASE_TAG"].removeprefix("v")
+          tauri = json.loads((root / "src-tauri/tauri.conf.json").read_text())
+          package = json.loads((root / "package.json").read_text())
+          cargo = tomllib.loads((root / "src-tauri/Cargo.toml").read_text())
+          lock = tomllib.loads((root / "src-tauri/Cargo.lock").read_text())
+          app = [p for p in lock["package"] if p["name"] == cargo["package"]["name"] and "source" not in p]
+          assert tauri["version"] == package["version"] == cargo["package"]["version"] == expected
+          assert len(app) == 1 and app[0]["version"] == expected
+          for component in ("core", "cli", "ipc"):
+              manifest = tomllib.loads((root / f"src-tauri/crates/{component}/Cargo.toml").read_text())
+              assert manifest["package"]["version"] == expected
+          workflow = (root / ".github/workflows/release.yml").read_text()
+          assert "workflow_dispatch:" in workflow
+          PY
+          if gh api "repos/$GH_REPO/git/ref/tags/$RELEASE_TAG" >/dev/null 2>&1; then
+            echo "Refusing to overwrite existing release tag $RELEASE_TAG"
+            exit 1
+          fi
+      - name: Create exact lightweight release tag
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api --method POST "repos/$GH_REPO/git/refs" \
+            -f ref="refs/tags/$RELEASE_TAG" \
+            -f sha="$SOURCE_SHA"
+          test "$(gh api "repos/$GH_REPO/git/ref/tags/$RELEASE_TAG" --jq .object.sha)" = "$SOURCE_SHA"
+      - name: Dispatch release workflow on the exact tag
+        shell: bash
+        run: |
+          set -euo pipefail
+          # GITHUB_TOKEN tag pushes do not trigger push workflows; workflow_dispatch does.
+          gh workflow run release.yml --repo "$GH_REPO" --ref "$RELEASE_TAG"
