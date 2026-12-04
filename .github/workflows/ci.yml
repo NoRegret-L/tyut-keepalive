@@ -36,11 +36,9 @@ jobs:
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
-      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83
+      - uses: taiki-e/cache-cargo-install-action@98e0532003bbf0b06811af5c0c4360e7f3a37057
         with:
           tool: cargo-deb@3.8.0
-          checksum: true
-          fallback: none
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
