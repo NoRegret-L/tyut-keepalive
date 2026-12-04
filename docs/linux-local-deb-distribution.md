@@ -39,8 +39,12 @@ sudo apt install ./TYUT-Keepalive-CLI-vX.Y.Z-linux-x64.deb
 ```
 
 The verification command rejects same-version and older packages. For a first
-installation, download the DEB and its checksum manifest from the official
-GitHub Release over HTTPS and verify the SHA-256 entry before installation.
+installation, download the DEB and `SHA256SUMS.txt` from the official GitHub
+Release over HTTPS, then verify the exact asset entry before installation:
+
+```sh
+grep -F 'TYUT-Keepalive-CLI-vX.Y.Z-linux-x64.deb' SHA256SUMS.txt | sha256sum -c -
+```
 
 ## Install, upgrade and remove
 
