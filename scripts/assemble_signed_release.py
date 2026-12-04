@@ -65,6 +65,7 @@ def main(folder, tag):
             subprocess.run(["minisign", "-V", "-m", str(files[name].resolve()), "-p", str(key), "-x", str(raw)], check=True)
             comments = [l for l in raw.read_text().splitlines() if l.startswith("trusted comment:")]
             require(len(comments) == 1 and "version:" + cfg["version"] in comments[0].split("\t"), "CLI signature version mismatch")
+            require("file:" + name in comments[0].split("\t"), "CLI signature filename mismatch")
             expected.update([name, name + ".sig"])
     for suffix in (".dmg",):
         matches = [p.name for p in files.values() if p.name.endswith(suffix)]
