@@ -18,7 +18,7 @@ use crate::{core::cancel::Cancellation, log, LOGIN_DOMAIN};
 const MAX_DNS_SERVERS: usize = 4;
 const DNS_TIMEOUT: Duration = Duration::from_secs(2);
 
-pub(crate) fn default_servers() -> Vec<IpAddr> {
+pub fn default_servers() -> Vec<IpAddr> {
     vec![
         IpAddr::V4(Ipv4Addr::new(202, 207, 240, 225)),
         IpAddr::V4(Ipv4Addr::new(202, 207, 247, 227)),
@@ -32,7 +32,7 @@ struct StoredDnsSettings {
     servers: Vec<IpAddr>,
 }
 
-pub(crate) fn validate_servers(servers: &[IpAddr]) -> Result<()> {
+pub fn validate_servers(servers: &[IpAddr]) -> Result<()> {
     anyhow::ensure!(servers.len() <= MAX_DNS_SERVERS, "最多配置 {MAX_DNS_SERVERS} 个 DNS 服务器");
     let mut unique = HashSet::new();
     for server in servers {
@@ -47,7 +47,7 @@ pub(crate) fn validate_servers(servers: &[IpAddr]) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn parse_servers(values: &[String]) -> Result<Vec<IpAddr>> {
+pub fn parse_servers(values: &[String]) -> Result<Vec<IpAddr>> {
     let servers = values
         .iter()
         .map(|value| {
@@ -61,7 +61,7 @@ pub(crate) fn parse_servers(values: &[String]) -> Result<Vec<IpAddr>> {
     Ok(servers)
 }
 
-pub(crate) fn load_servers(path: &Path) -> Result<Vec<IpAddr>> {
+pub fn load_servers(path: &Path) -> Result<Vec<IpAddr>> {
     let raw = match fs::read_to_string(path) {
         Ok(raw) => raw,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(default_servers()),
@@ -73,7 +73,7 @@ pub(crate) fn load_servers(path: &Path) -> Result<Vec<IpAddr>> {
     Ok(settings.servers)
 }
 
-pub(crate) fn save_servers(path: &Path, servers: &[IpAddr]) -> Result<()> {
+pub fn save_servers(path: &Path, servers: &[IpAddr]) -> Result<()> {
     validate_servers(servers)?;
     let parent = path.parent().context("DNS 配置目录无效")?;
     fs::create_dir_all(parent)?;
@@ -247,11 +247,11 @@ fn campus_host_ips(
 
 // A single positive entry scoped to the current network context.
 #[derive(Default)]
-pub(crate) struct DnsCache {
+pub struct DnsCache {
     entry: Option<(Instant, Vec<Ipv4Addr>)>,
 }
 impl DnsCache {
-    pub(crate) fn clear(&mut self) { self.entry = None; }
+    pub fn clear(&mut self) { self.entry = None; }
     fn get(&mut self, now: Instant) -> Option<Vec<Ipv4Addr>> {
         if let Some((expires, addresses)) = &self.entry {
             if now < *expires { return Some(addresses.clone()); }
@@ -263,7 +263,7 @@ impl DnsCache {
         self.entry = ttl.filter(|ttl| !ttl.is_zero()).and_then(|ttl| started.checked_add(ttl))
             .map(|end| (end, addresses.to_vec()));
     }
-    pub(crate) fn resolve(
+    pub fn resolve(
         &mut self,
         cancelled: &Cancellation,
         servers: &[IpAddr],

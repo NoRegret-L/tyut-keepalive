@@ -46,7 +46,7 @@ fn local_mac(ip: Ipv4Addr) -> Result<String> {
     bail!("未找到 {ip} 对应网卡的 MAC；可通过 --mac 手动指定")
 }
 
-pub(crate) fn client(campus_ips: Option<Vec<Ipv4Addr>>) -> Result<Client> {
+pub fn client(campus_ips: Option<Vec<Ipv4Addr>>) -> Result<Client> {
     let mut builder = Client::builder()
         .no_proxy()
         .cookie_store(true)
@@ -70,7 +70,7 @@ const CONNECTIVITY_PROBES: [&str; 2] = [
 ];
 
 // Do not share login sessions or even retain cookies from probe responses.
-pub(crate) fn probe_client() -> Result<Client> {
+pub fn probe_client() -> Result<Client> {
     Ok(Client::builder()
         .no_proxy()
         .redirect(Policy::none())
@@ -80,27 +80,27 @@ pub(crate) fn probe_client() -> Result<Client> {
 
 // Replaced by the scheduler on network/credential context changes.
 #[derive(Default)]
-pub(crate) struct NetworkResources {
+pub struct NetworkResources {
     probe: Option<Client>,
     dns: DnsCache,
 }
 impl NetworkResources {
-    pub(crate) fn probe(&mut self) -> Result<Client> {
+    pub fn probe(&mut self) -> Result<Client> {
         if self.probe.is_none() { self.probe = Some(probe_client()?); }
         Ok(self.probe.as_ref().expect("probe initialized").clone())
     }
-    pub(crate) fn clear_failed_auth(&mut self) { self.dns.clear(); }
+    pub fn clear_failed_auth(&mut self) { self.dns.clear(); }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum NetworkObservation {
+pub enum NetworkObservation {
     Online,
     Captive,
     Unknown,
 }
 
 impl NetworkObservation {
-    pub(crate) fn observed(self) -> Option<bool> {
+    pub fn observed(self) -> Option<bool> {
         match self {
             Self::Online => Some(true),
             Self::Captive => Some(false),
@@ -163,7 +163,7 @@ fn check_network_at(client: &Client, probes: &[&str], portal: &str, cancelled: &
     NetworkObservation::Unknown
 }
 
-pub(crate) fn check_network(client: &Client, cancelled: &Cancellation) -> NetworkObservation {
+pub fn check_network(client: &Client, cancelled: &Cancellation) -> NetworkObservation {
     check_network_at(client, &CONNECTIVITY_PROBES, PORTAL_URL, cancelled)
 }
 
@@ -257,7 +257,7 @@ fn load_config(client: &Client, ip: Ipv4Addr, mac: &str) -> Result<()> {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum LoginOutcome {
+pub enum LoginOutcome {
     Success,
     BadPassword,
     Indeterminate,
@@ -274,7 +274,7 @@ fn rejected_message(message: &str) -> bool {
     matches!(first, "密码错误" | "用户密码错误" | "密码不正确" | "账号或密码错误" | "用户名或密码错误" | "账号或密码不正确")
 }
 
-pub(crate) fn interpret_login(text: &str) -> LoginOutcome {
+pub fn interpret_login(text: &str) -> LoginOutcome {
     let text = text.trim();
     match normalized_message(text) {
         "已在线" => return LoginOutcome::Success,
@@ -398,7 +398,7 @@ fn custom_dns_or_system(
     }
 }
 
-pub(crate) fn attempt_login(
+pub fn attempt_login(
     resources: &mut NetworkResources,
     credentials: &Credentials,
     mac_override: Option<&str>,

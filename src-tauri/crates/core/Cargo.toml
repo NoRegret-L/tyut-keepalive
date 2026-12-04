@@ -1,0 +1,22 @@
+[package]
+name = "tyut-keepalive-core"
+version = "0.7.0"
+edition = "2021"
+license = "MPL-2.0"
+publish = false
+description = "Shared Rust campus authentication and credential core"
+
+[features]
+test-build = []
+
+[dependencies]
+anyhow = "1"
+base64 = "0.22"
+jiff = "0.2"
+netdev = { version = "0.47", default-features = false }
+rand = "0.9"
+regex = "1"
+reqwest = { version = "0.13", default-features = false, features = ["blocking", "cookies", "query", "rustls"] }
+keyring = { version = "3.6.3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

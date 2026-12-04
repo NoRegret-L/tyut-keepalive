@@ -4,15 +4,15 @@
 //! Keep the legacy local-date and RFC 3339 contracts while using a maintained library.
 use jiff::Zoned;
 
-pub(crate) fn local_datetime(now: &Zoned) -> String {
+pub fn local_datetime(now: &Zoned) -> String {
     now.strftime("%Y-%m-%d %H:%M:%S").to_string()
 }
 
-pub(crate) fn local_date(now: &Zoned) -> String {
+pub fn local_date(now: &Zoned) -> String {
     now.strftime("%Y-%m-%d").to_string()
 }
 
-pub(crate) fn rfc3339(now: &Zoned) -> String {
+pub fn rfc3339(now: &Zoned) -> String {
     // Do not serialize Zoned directly: its zone annotation would change JSONL format.
     now.strftime("%Y-%m-%dT%H:%M:%S%.f%:z").to_string()
 }

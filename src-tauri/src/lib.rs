@@ -1,47 +1,17 @@
 // SPDX-License-Identifier: MPL-2.0
 
 mod commands;
-mod core;
 mod state;
 mod tray;
 mod telemetry;
 mod updates;
-mod wall_clock;
-use crate::core::{config, dns};
+pub(crate) use tyut_keepalive_core::{core, wall_clock, log, APP_IDENTIFIER, APP_DISPLAY_NAME, TEST_BUILD};
 use tauri::Manager;
 
 pub(crate) type SharedStatus = state::SharedStatus;
 
-pub(crate) const TEST_BUILD: bool = cfg!(feature = "test-build");
-pub(crate) const APP_IDENTIFIER: &str = if TEST_BUILD {
-    "com.tyut.keepalive.test"
-} else {
-    "com.tyut.keepalive"
-};
-pub(crate) const APP_DISPLAY_NAME: &str = if TEST_BUILD {
-    "TYUT Keepalive Test"
-} else {
-    "TYUT Keepalive"
-};
-
 fn identity_matches(identifier: &str) -> bool {
     identifier == APP_IDENTIFIER
-}
-
-pub(crate) const PORTAL_URL: &str = "http://219.226.127.250";
-pub(crate) const LOGIN_HOST: &str = "https://drcom.tyut.edu.cn:804";
-pub(crate) const LOGIN_DOMAIN: &str = "drcom.tyut.edu.cn";
-pub(crate) const TARGET: &str = "223.5.5.5";
-pub(crate) const REFERER_URL: &str = "https://drcom.tyut.edu.cn:804/eportal/portal/index";
-pub(crate) const USER_AGENT_VALUE: &str = "Mozilla/5.0 Chrome/146.0.0.0 Edg/146.0.0.0";
-pub(crate) const LOGIN_USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36 Edg/146.0.0.0";
-
-pub(crate) fn log(message: impl AsRef<str>) {
-    println!(
-        "[{}] {}",
-        wall_clock::local_datetime(&jiff::Zoned::now()),
-        message.as_ref()
-    );
 }
 
 #[cfg(test)]

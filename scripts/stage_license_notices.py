@@ -31,7 +31,7 @@ def is_notice(name):
     return name.upper().startswith(("LICENSE", "LICENCE", "COPYRIGHT", "NOTICE", "COPYING"))
 
 def policy_entries(policy, approval):
-    records = [approval["application"], *approval["packages"]]
+    records = [approval["application"], *approval.get("application_components", []), *approval["packages"]]
     expected = {f'{p["name"]}@={p["version"]}': [p["license"]] for p in records}
     exceptions = policy["licenses"]["exceptions"]
     actual = {p["crate"]: p["allow"] for p in exceptions}
@@ -145,6 +145,22 @@ def main():
             key = (p["name"], p["version"])
             require(key not in packages or packages[key]["id"] == p["id"], "ambiguous package " + str(key))
             packages[key] = p
+    # First-party components must be exact local workspace sources, not registry
+    # crates. The full git archive below already covers their MPL obligations.
+    for component in approval.get("application_components", []):
+        manifest = (ROOT / component["manifest"]).resolve()
+        require(manifest == (ROOT / "src-tauri/crates/core/Cargo.toml").resolve(),
+                "unreviewed first-party component path")
+        pkg = tomllib.loads(manifest.read_text(encoding="utf-8"))["package"]
+        require(all(pkg[k] == component[k] for k in ("name", "version", "license"))
+                and pkg.get("publish") is False, "first-party manifest identity differs")
+        key = (component["name"], component["version"])
+        p = packages.get(key)
+        matches = [q for q in lock if (q["name"], q["version"]) == key]
+        require(p and p["source"] is None and p["license"] == component["license"]
+                and Path(p["manifest_path"]).resolve() == manifest
+                and len(matches) == 1 and "source" not in matches[0],
+                "first-party component is not the exact local package")
     data = json_read(evidence / "cargo-about.json")
     sections = report_sections(data)
     report = evidence / "THIRD-PARTY-RUST-REVIEW.txt"

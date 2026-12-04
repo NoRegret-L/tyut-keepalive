@@ -5,18 +5,25 @@ edition = "2021"
 license = "MPL-2.0"
 description = "TYUT campus network auto-login (Tauri desktop)"
 
+[workspace]
+members = ["crates/core"]
+exclude = ["vendor/glib-0.18.5", "vendor/tauri-plugin-power-monitor"]
+default-members = ["."]
+resolver = "2"
+
 [lib]
 name = "tyut_keepalive_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [features]
 # Explicitly opt in; no dependency changes and no effect on official builds.
-test-build = []
+test-build = ["tyut-keepalive-core/test-build"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+tyut-keepalive-core = { path = "crates/core" }
 tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-autostart = "2"
 tauri-plugin-single-instance = "2"

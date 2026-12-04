@@ -5,6 +5,14 @@
     "version": "0.7.0",
     "license": "MPL-2.0"
   },
+  "application_components": [
+    {
+      "name": "tyut-keepalive-core",
+      "version": "0.7.0",
+      "license": "MPL-2.0",
+      "manifest": "src-tauri/crates/core/Cargo.toml"
+    }
+  ],
   "packages": [
     {
       "name": "cssparser",

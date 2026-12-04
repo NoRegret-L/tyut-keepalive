@@ -11,6 +11,8 @@ unused-allowed-license = "allow"
 # approval was reported in chat. Distribution obligations remain #3 gates.
 exceptions = [
     { crate = "tyut-keepalive@=0.7.0", allow = ["MPL-2.0"] },
+    # Existing project-owned MPL sources moved to the local core crate.
+    { crate = "tyut-keepalive-core@=0.7.0", allow = ["MPL-2.0"] },
     { crate = "cssparser@=0.37.0", allow = ["MPL-2.0"] },
     { crate = "cssparser-macros@=0.7.1", allow = ["MPL-2.0"] },
     { crate = "dtoa-short@=0.3.5", allow = ["MPL-2.0"] },

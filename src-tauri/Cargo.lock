@@ -5380,6 +5380,23 @@ dependencies = [
  "tauri-plugin-power-monitor",
  "tauri-plugin-single-instance",
  "tauri-plugin-updater",
+ "tyut-keepalive-core",
+]
+
+[[package]]
+name = "tyut-keepalive-core"
+version = "0.7.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "jiff 0.2.46",
+ "keyring",
+ "netdev",
+ "rand 0.9.5",
+ "regex",
+ "reqwest",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

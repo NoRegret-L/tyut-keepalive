@@ -72,8 +72,17 @@ jobs:
           python scripts/test_release_checks.py
       - name: Resolve dependencies
         run: cargo metadata --manifest-path src-tauri/Cargo.toml --format-version 1 --locked > cargo-metadata.json
+      - name: Verify the core dependency boundary
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo tree --manifest-path src-tauri/Cargo.toml -p tyut-keepalive-core --locked --edges normal,build --prefix none --color never > core-tree.txt
+          if grep -E '^(tauri(-[^ ]+)?|wry|webkit2gtk(-sys)?|gtk(-sys)?|gdk(-sys)?|javascriptcore-rs(-sys)?|glib(-sys)?) v' core-tree.txt; then
+            echo "GUI dependency leaked into the shared core"
+            exit 1
+          fi
       - name: Rust unit tests
-        run: cargo test --manifest-path src-tauri/Cargo.toml --locked
+        run: cargo test --manifest-path src-tauri/Cargo.toml --workspace --locked
       # In development only, use one macOS runner for both native profiles.
       # The actual link check is still mandatory, not replaced by cargo check.
       - name: Link macOS release binary (detect missing native symbols)

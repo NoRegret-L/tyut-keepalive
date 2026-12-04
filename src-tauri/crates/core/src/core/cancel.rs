@@ -2,21 +2,21 @@
 use std::{sync::{Condvar, Mutex}, time::Duration};
 
 #[derive(Default)]
-pub(crate) struct Cancellation {
+pub struct Cancellation {
     cancelled: Mutex<bool>,
     changed: Condvar,
 }
 impl Cancellation {
-    pub(crate) fn new() -> Self { Self::default() }
-    pub(crate) fn is_cancelled(&self) -> bool {
+    pub fn new() -> Self { Self::default() }
+    pub fn is_cancelled(&self) -> bool {
         *self.cancelled.lock().unwrap_or_else(|e| e.into_inner())
     }
-    pub(crate) fn cancel(&self) {
+    pub fn cancel(&self) {
         *self.cancelled.lock().unwrap_or_else(|e| e.into_inner()) = true;
         self.changed.notify_all();
     }
     // The predicate and notification share a mutex: no lost wakeup or polling.
-    pub(crate) fn wait(&self, delay: Duration) -> bool {
+    pub fn wait(&self, delay: Duration) -> bool {
         let guard = self.cancelled.lock().unwrap_or_else(|e| e.into_inner());
         let (guard, _) = self.changed.wait_timeout_while(guard, delay, |v| !*v)
             .unwrap_or_else(|e| e.into_inner());

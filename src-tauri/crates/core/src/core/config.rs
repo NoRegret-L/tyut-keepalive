@@ -7,17 +7,17 @@ use std::{fs, path::Path};
 const XOR_KEY: u32 = 0x77;
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct Credentials {
-    pub(crate) account: String,
-    pub(crate) password: String,
+pub struct Credentials {
+    pub account: String,
+    pub password: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) saved_at: Option<String>,
+    pub saved_at: Option<String>,
 }
 
 // [设计意图/根因] -> 保持与原 ePortal 协议及历史 Python 版逐字节兼容
 // [理论先验/数学假设] -> 对每个字符码点异或固定密钥 0x77，十六进制定长两位
 // [机制闭环解释] -> 编码值可直接作为登录参数发送；这是协议混淆而非加密，不得作为隐私保护
-pub(crate) fn xor_encode(value: &str) -> String {
+pub fn xor_encode(value: &str) -> String {
     let mut out = String::new();
     for ch in value.chars() {
         use std::fmt::Write as _;
@@ -26,7 +26,7 @@ pub(crate) fn xor_encode(value: &str) -> String {
     out
 }
 
-pub(crate) fn xor_decode(encoded: &str) -> Option<String> {
+pub fn xor_decode(encoded: &str) -> Option<String> {
     let mut out = String::new();
     let bytes: Vec<char> = encoded.chars().collect();
     if bytes.len() % 2 != 0 {
@@ -40,7 +40,7 @@ pub(crate) fn xor_decode(encoded: &str) -> Option<String> {
     Some(out)
 }
 
-pub(crate) fn masked_account(encoded: &str) -> String {
+pub fn masked_account(encoded: &str) -> String {
     let Some(account) = xor_decode(encoded) else {
         return "未知".to_string();
     };
@@ -52,7 +52,7 @@ pub(crate) fn masked_account(encoded: &str) -> String {
     format!("{}****{}", chars[0], suffix)
 }
 
-pub(crate) fn validate(credentials: &Credentials) -> Result<()> {
+pub fn validate(credentials: &Credentials) -> Result<()> {
     // Preserve the exact historical protocol encoding; do not decode and re-encode
     // non-ASCII credentials, whose legacy hex representation can be ambiguous.
     for value in [&credentials.account, &credentials.password] {
@@ -63,7 +63,7 @@ pub(crate) fn validate(credentials: &Credentials) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn read_credentials(path: &Path) -> Result<Option<Credentials>> {
+pub fn read_credentials(path: &Path) -> Result<Option<Credentials>> {
     let data = match fs::read_to_string(path) {
         Ok(data) => data,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),

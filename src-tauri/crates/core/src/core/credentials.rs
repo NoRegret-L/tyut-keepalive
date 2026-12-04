@@ -144,13 +144,13 @@ fn clear_from(store: &impl Store, legacy: &Path) -> Result<()> {
     remove_legacy(&clear_marker(legacy))
 }
 
-pub(crate) fn load(legacy: &Path) -> Result<Option<Credentials>> {
+pub fn load(legacy: &Path) -> Result<Option<Credentials>> {
     load_from(&NativeStore::open()?, legacy)
 }
-pub(crate) fn save(legacy: &Path, value: &Credentials) -> Result<()> {
+pub fn save(legacy: &Path, value: &Credentials) -> Result<()> {
     save_to(&NativeStore::open()?, legacy, value)
 }
-pub(crate) fn clear(legacy: &Path) -> Result<()> {
+pub fn clear(legacy: &Path) -> Result<()> {
     // Record user intent even if opening the native store itself fails.
     mark_clear(legacy)?;
     clear_from(&NativeStore::open()?, legacy)
