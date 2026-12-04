@@ -17,11 +17,11 @@
 ### Ubuntu / Debian：APT 本地 DEB
 
 从 GitHub [Releases](https://github.com/NoRegret-L/tyut-keepalive/releases) 下载
-`TYUT-Keepalive-CLI-v<版本>-linux-x64.deb`。本地安装不需要添加 PPA、修改
+`TYUT-Keepalive-CLI-vX.Y.Z-linux-x64.deb`。本地安装不需要添加 PPA、修改
 `sources.list` 或安装 TYUT 专属 Keyring：
 
 ```sh
-sudo apt install ./TYUT-Keepalive-CLI-v<版本>-linux-x64.deb
+sudo apt install ./TYUT-Keepalive-CLI-vX.Y.Z-linux-x64.deb
 ```
 
 APT 只从系统现有的 Ubuntu / Debian 软件源解析依赖。安装后使用当前用户运行：
@@ -35,8 +35,8 @@ tyut-keepalive-cli status --json
 从已安装的旧版升级时，可先验证新 DEB 的签名，再安装：
 
 ```sh
-tyut-keepalive-cli verify-update ./TYUT-Keepalive-CLI-v<新版本>-linux-x64.deb ./TYUT-Keepalive-CLI-v<新版本>-linux-x64.deb.sig
-sudo apt install ./TYUT-Keepalive-CLI-v<新版本>-linux-x64.deb
+tyut-keepalive-cli verify-update ./TYUT-Keepalive-CLI-vX.Y.Z-linux-x64.deb ./TYUT-Keepalive-CLI-vX.Y.Z-linux-x64.deb.sig
+sudo apt install ./TYUT-Keepalive-CLI-vX.Y.Z-linux-x64.deb
 ```
 
 首次安装时，可用 Release 中的校验清单验证下载文件：
