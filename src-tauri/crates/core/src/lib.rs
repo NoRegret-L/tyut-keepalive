@@ -2,6 +2,8 @@
 //! Shared native Rust campus network core. No GUI or Tauri runtime.
 pub mod core;
 pub mod wall_clock;
+pub mod state;
+pub mod telemetry;
 pub use core::{config, dns};
 pub const TEST_BUILD: bool = cfg!(feature = "test-build");
 pub const APP_IDENTIFIER: &str = if TEST_BUILD {
