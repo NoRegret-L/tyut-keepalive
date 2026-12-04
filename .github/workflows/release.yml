@@ -275,16 +275,17 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-unknown-linux-gnu
-      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83
-        with:
-          tool: cargo-deb@3.8.0
-          checksum: true
-          fallback: none
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
           shared-key: native-cli-focal
           cache-bin: false
+      - name: Build cargo-deb for the Ubuntu 20.04 runtime
+        env:
+          CARGO_TARGET_DIR: src-tauri/target/tools
+        run: |
+          cargo install cargo-deb --version 3.8.0 --locked --root "$RUNNER_TEMP/cargo-deb"
+          echo "$RUNNER_TEMP/cargo-deb/bin" >> "$GITHUB_PATH"
       - uses: actions/download-artifact@v4
         with:
           name: signed-release-notices
