@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Verify signed standalone archives with the same trusted public key as GUI.
+//! Verify signed standalone CLI packages and archives with the GUI trusted public key.
 use anyhow::{ensure, Context, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use minisign_verify::{PublicKey, Signature};
