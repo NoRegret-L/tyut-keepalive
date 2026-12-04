@@ -1,0 +1,38 @@
+name: Resolve v0.8.0 lockfile (temporary)
+on:
+  push:
+    branches: ['fix/v080-lockfile']
+    paths: ['.github/workflows/resolve-v080-lockfile.yml']
+permissions:
+  contents: read
+jobs:
+  resolve:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Resolve existing lockfile without upgrading unrelated dependencies
+        run: |
+          cargo metadata --manifest-path src-tauri/Cargo.toml --format-version 1 > /tmp/tyut-metadata.json
+          cargo metadata --manifest-path src-tauri/Cargo.toml --format-version 1 --locked > /dev/null
+          git diff --stat -- src-tauri/Cargo.lock
+          git diff -- src-tauri/Cargo.lock
+      - name: Verify native CLI dependency boundary
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo tree --manifest-path src-tauri/Cargo.toml -p tyut-keepalive-cli --locked --edges normal,build --prefix none --color never > cli-tree.txt
+          if grep -E '^(tauri(-[^ ]+)?|wry|webkit2gtk(-sys)?|gtk(-sys)?|gdk(-sys)?|javascriptcore-rs(-sys)?|glib(-sys)?) v' cli-tree.txt; then
+            echo "GUI dependency leaked into CLI"
+            exit 1
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: resolved-v080-lockfile
+          path: |
+            src-tauri/Cargo.lock
+            cli-tree.txt
+          if-no-files-found: error
