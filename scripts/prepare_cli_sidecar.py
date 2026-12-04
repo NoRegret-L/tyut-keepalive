@@ -31,7 +31,8 @@ for target in targets:
         shutil.copy2(source, out.parent / (name + "-" + target + extension))
 if len(sources) == 2:
     subprocess.run(["lipo", "-create", *map(str, sources), "-output", str(out)], check=True)
-    subprocess.run(["lipo", "-verify_arch", "arm64", "x86_64", str(out)], check=True)
+    # Apple lipo syntax places the input file before the operation.
+    subprocess.run(["lipo", str(out), "-verify_arch", "arm64", "x86_64"], check=True)
 else:
     shutil.copy2(sources[0], out)
 if a.config:

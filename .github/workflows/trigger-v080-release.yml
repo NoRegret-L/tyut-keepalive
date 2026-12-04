@@ -22,6 +22,7 @@ jobs:
       GH_REPO: NoRegret-L/tyut-keepalive
       RELEASE_TAG: v0.8.0
       SOURCE_SHA: ${{ github.sha }}
+      EXPECTED_PREVIOUS_SHA: ebcdde03ce04645a53a9e31c2010ef8e7d502118
     steps:
       - uses: actions/checkout@v4
         with:
@@ -50,17 +51,29 @@ jobs:
           workflow = (root / ".github/workflows/release.yml").read_text()
           assert "workflow_dispatch:" in workflow
           PY
-          if gh api "repos/$GH_REPO/git/ref/tags/$RELEASE_TAG" >/dev/null 2>&1; then
-            echo "Refusing to overwrite existing release tag $RELEASE_TAG"
+          if gh api "repos/$GH_REPO/releases/tags/$RELEASE_TAG" >/dev/null 2>&1; then
+            echo "Refusing to retarget $RELEASE_TAG because a GitHub Release already exists"
             exit 1
           fi
-      - name: Create exact lightweight release tag
+      - name: Create or safely retarget the exact lightweight release tag
         shell: bash
         run: |
           set -euo pipefail
-          gh api --method POST "repos/$GH_REPO/git/refs" \
-            -f ref="refs/tags/$RELEASE_TAG" \
-            -f sha="$SOURCE_SHA"
+          existing_sha="$(gh api "repos/$GH_REPO/git/ref/tags/$RELEASE_TAG" --jq .object.sha 2>/dev/null || true)"
+          if [[ -z "$existing_sha" ]]; then
+            gh api --method POST "repos/$GH_REPO/git/refs" \
+              -f ref="refs/tags/$RELEASE_TAG" \
+              -f sha="$SOURCE_SHA"
+          elif [[ "$existing_sha" == "$SOURCE_SHA" ]]; then
+            echo "$RELEASE_TAG already points to the requested source commit"
+          elif [[ "$existing_sha" == "$EXPECTED_PREVIOUS_SHA" ]]; then
+            gh api --method PATCH "repos/$GH_REPO/git/refs/tags/$RELEASE_TAG" \
+              -f sha="$SOURCE_SHA" \
+              -F force=true
+          else
+            echo "Refusing unexpected tag target: $existing_sha"
+            exit 1
+          fi
           test "$(gh api "repos/$GH_REPO/git/ref/tags/$RELEASE_TAG" --jq .object.sha)" = "$SOURCE_SHA"
       - name: Dispatch release workflow on the exact tag
         shell: bash
