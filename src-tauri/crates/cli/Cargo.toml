@@ -5,6 +5,8 @@ edition = "2021"
 license = "MPL-2.0"
 publish = false
 description = "Native Rust CLI and private pipe service for TYUT Keepalive"
+homepage = "https://github.com/NoRegret-L/tyut-keepalive"
+repository = "https://github.com/NoRegret-L/tyut-keepalive"
 
 [features]
 test-build = ["tyut-keepalive-core/test-build", "tyut-keepalive-ipc/test-build"]
@@ -41,3 +43,18 @@ async-io = "2"
 event-listener = "5"
 futures-util = { version = "0.3", default-features = false, features = ["async-await-macro", "std"] }
 zbus = "5"
+
+# Build a native Debian package for Ubuntu/Debian without a project APT repository.
+[package.metadata.deb]
+name = "tyut-keepalive-cli"
+maintainer = "NoRegret-L <49299014+NoRegret-L@users.noreply.github.com>"
+copyright = "2026, NoRegret-L"
+license-file = ["LICENSE", "0"]
+depends = "$auto"
+section = "net"
+priority = "optional"
+extended-description = """A native Rust command-line client and per-user background service for automatic authentication and connectivity monitoring on Taiyuan University of Technology campus networks."""
+assets = [
+  ["target/release/tyut-keepalive-cli", "usr/bin/", "755"],
+  ["THIRD-PARTY-NOTICES-AND-SOURCES.tar.gz", "usr/share/doc/tyut-keepalive-cli/", "644"],
+]

@@ -2,17 +2,56 @@
 
 太原理工大学校园网自动认证与保活工具，采用原生 Rust CLI 后台与 Tauri 2 GUI 客户端。官方仓库：[NoRegret-L/tyut-keepalive](https://github.com/NoRegret-L/tyut-keepalive)。
 
-> CLI-first 开发版本正在验收，已发布版本以 Releases 为准。Windows/macOS 提供 GUI 与独立 CLI；Linux 仅提供 CLI。
+> Windows/macOS 提供 GUI 与独立 Rust CLI；Linux 仅提供 Rust CLI。Linux 从下一次正式发布起提供本地 DEB 安装包，不需要配置 TYUT 专属 APT 软件源。
 
 ## 安装与使用
 
 从官方 [Releases](https://github.com/NoRegret-L/tyut-keepalive/releases) 下载实际已发布的对应平台安装包。旧版发布资产的名称可能不同，不要把开发分支当成已发布安装包。
 
-| 平台 | 计划提供的安装包 | 注意事项 |
+| 平台 | 默认安装渠道 | 分发内容 / 当前状态 |
 | --- | --- | --- |
-| Windows x64 | MSI（内置 CLI）或独立 CLI ZIP | 按安装器提示安装，需 WebView2 |
-| macOS Universal（Intel / Apple Silicon） | DMG（内置 CLI）或独立 CLI tar.gz | 拖入应用程序目录；实际兼容性和系统签名仍需验证 |
-| Linux x64 | CLI tar.gz | Ubuntu 20.04 / GLIBC 2.31 为 CI 基线；不需要 WebView |
+| Windows x64 | Scoop（后续接入） | 当前 Release 提供 MSI（内置 CLI）和独立 CLI ZIP；需 WebView2 |
+| macOS Universal（Intel / Apple Silicon） | Homebrew（后续接入） | 当前 Release 提供 DMG（内置 CLI）和独立 CLI tar.gz |
+| Ubuntu / Debian x64 | APT 本地 DEB（下一次正式发布起） | 只提供 Rust CLI；无需添加 TYUT 软件源；tar.gz 保留为手动备用包 |
+
+### Ubuntu / Debian：APT 本地 DEB
+
+从 GitHub [Releases](https://github.com/NoRegret-L/tyut-keepalive/releases) 下载
+`TYUT-Keepalive-CLI-vX.Y.Z-linux-x64.deb`。本地安装不需要添加 PPA、修改
+`sources.list` 或安装 TYUT 专属 Keyring：
+
+```sh
+sudo apt install ./TYUT-Keepalive-CLI-vX.Y.Z-linux-x64.deb
+```
+
+APT 只从系统现有的 Ubuntu / Debian 软件源解析依赖。安装后使用当前用户运行：
+
+```sh
+tyut-keepalive-cli setup
+tyut-keepalive-cli start
+tyut-keepalive-cli status --json
+```
+
+从已安装的旧版升级时，可先验证新 DEB 的签名，再安装：
+
+```sh
+tyut-keepalive-cli verify-update ./TYUT-Keepalive-CLI-vX.Y.Z-linux-x64.deb ./TYUT-Keepalive-CLI-vX.Y.Z-linux-x64.deb.sig
+sudo apt install ./TYUT-Keepalive-CLI-vX.Y.Z-linux-x64.deb
+```
+
+首次安装时，可用 Release 中的校验清单验证下载文件：
+
+```sh
+grep -F 'TYUT-Keepalive-CLI-vX.Y.Z-linux-x64.deb' SHA256SUMS.txt | sha256sum -c -
+```
+
+由于不配置 TYUT APT 软件源，`sudo apt upgrade` 不会自动发现本项目的新版本。
+升级时下载新的 DEB，再执行 `sudo apt install ./新版本.deb`。卸载使用
+`sudo apt remove tyut-keepalive-cli`；用户目录中的账号配置和日志不会由包管理器删除。
+完整分发与签名策略见 [Linux 本地 DEB 方案](docs/linux-local-deb-distribution.md)。
+
+Linux DEB 首批支持 amd64，CI 以 Ubuntu 20.04 / GLIBC 2.31 为兼容性基线。
+当前已发布的 v0.8.0 仍提供 CLI tar.gz；DEB 从下一次正式发布起提供。
 
 1. 打开应用，在连接设置中输入校园网账号和密码，保存凭据。
 2. 概览页查看实时状态、最近检测和认证时间、观测中断及在线时长。

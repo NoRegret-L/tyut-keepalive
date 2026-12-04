@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Verify signed standalone archives with the same trusted public key as GUI.
+//! Verify signed standalone CLI packages and archives with the GUI trusted public key.
 use anyhow::{ensure, Context, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use minisign_verify::{PublicKey, Signature};
@@ -31,9 +31,56 @@ pub fn verify(archive: &Path, sig_path: &Path) -> Result<String> {
     ensure!(versions.len() == 1, "缺少唯一的签名版本");
     let version = Version::parse(versions[0])?;
     ensure!(version > Version::parse(env!("CARGO_PKG_VERSION"))?, "拒绝降级或同版本更新");
-    let platform = if cfg!(windows) { "windows-x64.zip" } else if cfg!(target_os = "macos") { "macos-universal.tar.gz" } else { "linux-x64.tar.gz" };
-    let expected = format!("TYUT-Keepalive-CLI-v{version}-{platform}");
-    ensure!(archive.file_name().and_then(|n| n.to_str()) == Some(expected.as_str()), "归档平台或版本不匹配");
+    let platform = if cfg!(windows) { "windows" } else if cfg!(target_os = "macos") { "macos" } else { "linux" };
+    let actual = archive.file_name().and_then(|n| n.to_str()).context("归档文件名无效")?;
+    let expected = expected_archive_name(&version, platform, actual)?;
     ensure!(comment.split('\t').any(|field| field.strip_prefix("file:") == Some(expected.as_str())), "签名未绑定正确归档文件名");
     Ok(version.to_string())
+}
+
+fn expected_archive_name(version: &Version, platform: &str, actual: &str) -> Result<String> {
+    let suffixes: &[&str] = match platform {
+        "windows" => &["windows-x64.zip"],
+        "macos" => &["macos-universal.tar.gz"],
+        "linux" => &["linux-x64.tar.gz", "linux-x64.deb"],
+        _ => &[],
+    };
+    let candidates = suffixes.iter()
+        .map(|suffix| format!("TYUT-Keepalive-CLI-v{version}-{suffix}"))
+        .collect::<Vec<_>>();
+    ensure!(candidates.iter().any(|candidate| candidate.as_str() == actual), "归档平台或版本不匹配");
+    Ok(actual.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn accepts_linux_deb_update() {
+        let version = Version::new(0, 9, 0);
+        assert_eq!(
+            expected_archive_name(&version, "linux", "TYUT-Keepalive-CLI-v0.9.0-linux-x64.deb").unwrap(),
+            "TYUT-Keepalive-CLI-v0.9.0-linux-x64.deb"
+        );
+    }
+
+    #[test]
+    fn keeps_linux_tarball_update_compatible() {
+        let version = Version::new(0, 9, 0);
+        assert!(expected_archive_name(&version, "linux", "TYUT-Keepalive-CLI-v0.9.0-linux-x64.tar.gz").is_ok());
+    }
+
+    #[test]
+    fn rejects_wrong_linux_package_name() {
+        let version = Version::new(0, 9, 0);
+        assert!(expected_archive_name(&version, "linux", "TYUT-Keepalive-v0.9.0-linux-x64.deb").is_err());
+    }
+
+    #[test]
+    fn keeps_windows_and_macos_archive_names_unchanged() {
+        let version = Version::new(0, 9, 0);
+        assert!(expected_archive_name(&version, "windows", "TYUT-Keepalive-CLI-v0.9.0-windows-x64.zip").is_ok());
+        assert!(expected_archive_name(&version, "macos", "TYUT-Keepalive-CLI-v0.9.0-macos-universal.tar.gz").is_ok());
+    }
 }

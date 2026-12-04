@@ -52,7 +52,12 @@ def main(folder, tag):
             for target in targets:
                 platforms[target] = item
             expected.update([payload.name, sig.name])
-        for platform, suffix in [("windows-x64", ".zip"), ("macos-universal", ".tar.gz"), ("linux-x64", ".tar.gz")]:
+        for platform, suffix in [
+            ("windows-x64", ".zip"),
+            ("macos-universal", ".tar.gz"),
+            ("linux-x64", ".tar.gz"),
+            ("linux-x64", ".deb"),
+        ]:
             name = f"TYUT-Keepalive-CLI-{tag}-{platform}{suffix}"
             require(name in files and name + ".sig" in files, "missing signed CLI archive " + name)
             raw = Path(tmp) / "cli.minisig"
@@ -60,6 +65,7 @@ def main(folder, tag):
             subprocess.run(["minisign", "-V", "-m", str(files[name].resolve()), "-p", str(key), "-x", str(raw)], check=True)
             comments = [l for l in raw.read_text().splitlines() if l.startswith("trusted comment:")]
             require(len(comments) == 1 and "version:" + cfg["version"] in comments[0].split("\t"), "CLI signature version mismatch")
+            require("file:" + name in comments[0].split("\t"), "CLI signature filename mismatch")
             expected.update([name, name + ".sig"])
     for suffix in (".dmg",):
         matches = [p.name for p in files.values() if p.name.endswith(suffix)]

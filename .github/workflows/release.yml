@@ -268,13 +268,10 @@ jobs:
     steps:
       - run: |
           apt-get update
-          apt-get install -y ca-certificates curl git build-essential pkg-config cmake libdbus-1-dev python3 binutils
+          apt-get install -y ca-certificates curl git build-essential pkg-config cmake libdbus-1-dev liblzma-dev python3 binutils dpkg-dev
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-unknown-linux-gnu
@@ -283,6 +280,12 @@ jobs:
           workspaces: src-tauri
           shared-key: native-cli-focal
           cache-bin: false
+      - name: Build cargo-deb for the Ubuntu 20.04 runtime
+        env:
+          CARGO_TARGET_DIR: src-tauri/target/tools
+        run: |
+          cargo install cargo-deb --version 3.8.0 --locked --root "$RUNNER_TEMP/cargo-deb"
+          echo "$RUNNER_TEMP/cargo-deb/bin" >> "$GITHUB_PATH"
       - uses: actions/download-artifact@v4
         with:
           name: signed-release-notices
@@ -293,6 +296,22 @@ jobs:
           python3 scripts/prepare_cli_sidecar.py --target x86_64-unknown-linux-gnu
           python3 scripts/test_cli_smoke.py src-tauri/binaries/tyut-keepalive-cli-x86_64-unknown-linux-gnu
           python3 scripts/package_cli.py --target x86_64-unknown-linux-gnu --output release-output --notices src-tauri/license-evidence
+          install -m 644 LICENSE src-tauri/crates/cli/LICENSE
+          tar -czf src-tauri/crates/cli/THIRD-PARTY-NOTICES-AND-SOURCES.tar.gz -C src-tauri/license-evidence .
+          version="${RELEASE_TAG#v}"
+          deb="release-output/TYUT-Keepalive-CLI-v${version}-linux-x64.deb"
+          cargo deb --manifest-path src-tauri/crates/cli/Cargo.toml --no-build --target x86_64-unknown-linux-gnu --output "$deb"
+          test -s "$deb"
+          test "$(dpkg-deb -f "$deb" Package)" = "tyut-keepalive-cli"
+          test "$(dpkg-deb -f "$deb" Version)" = "${version}-1"
+          test "$(dpkg-deb -f "$deb" Architecture)" = "amd64"
+          dpkg-deb --contents "$deb" | grep -F "usr/bin/tyut-keepalive-cli"
+          apt-get install -y "./$deb"
+          tyut-keepalive-cli --version | grep -F "$version"
+          dpkg-query -W -f='${Status}\n' tyut-keepalive-cli | grep -Fx 'install ok installed'
+          apt-get remove -y tyut-keepalive-cli
+          test ! -e /usr/bin/tyut-keepalive-cli
+          rm -f src-tauri/crates/cli/LICENSE src-tauri/crates/cli/THIRD-PARTY-NOTICES-AND-SOURCES.tar.gz
       - uses: actions/upload-artifact@v4
         with:
           name: unsigned-linux-cli
@@ -333,6 +352,7 @@ jobs:
         run: |
           npm ci
           npm run tauri -- signer sign --app-version "${RELEASE_TAG#v}" release-output/*-linux-x64.tar.gz
+          npm run tauri -- signer sign --app-version "${RELEASE_TAG#v}" release-output/*-linux-x64.deb
       - name: Verify actual signatures and assemble complete manifest
         shell: bash
         run: |
