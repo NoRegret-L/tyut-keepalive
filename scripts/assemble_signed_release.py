@@ -52,7 +52,12 @@ def main(folder, tag):
             for target in targets:
                 platforms[target] = item
             expected.update([payload.name, sig.name])
-        for platform, suffix in [("windows-x64", ".zip"), ("macos-universal", ".tar.gz"), ("linux-x64", ".tar.gz")]:
+        for platform, suffix in [
+            ("windows-x64", ".zip"),
+            ("macos-universal", ".tar.gz"),
+            ("linux-x64", ".tar.gz"),
+            ("linux-x64", ".deb"),
+        ]:
             name = f"TYUT-Keepalive-CLI-{tag}-{platform}{suffix}"
             require(name in files and name + ".sig" in files, "missing signed CLI archive " + name)
             raw = Path(tmp) / "cli.minisig"
