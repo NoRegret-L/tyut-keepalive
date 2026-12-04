@@ -1,0 +1,19 @@
+[package]
+name = "tyut-keepalive-cli"
+version = "0.7.0"
+edition = "2021"
+license = "MPL-2.0"
+publish = false
+description = "Native Rust CLI and private pipe service for TYUT Keepalive"
+
+[features]
+test-build = ["tyut-keepalive-core/test-build"]
+
+[dependencies]
+tyut-keepalive-core = { path = "../core" }
+anyhow = "1"
+dirs = "6"
+jiff = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rpassword = "7.5.5"

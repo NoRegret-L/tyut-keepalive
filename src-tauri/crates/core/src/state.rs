@@ -254,12 +254,13 @@ fn launch(
 /// Start the native worker. The host owns the returned control handle and
 /// may join the worker after sending Shutdown. No GUI event loop is required.
 pub fn start_worker(dir: PathBuf, shared: SharedStatus, observer: impl Observer) -> Result<(Scheduler, thread::JoinHandle<()>)> {
-    std::fs::create_dir_all(&dir)?;
+    let lease = crate::ownership::ServiceLock::acquire(&dir)?;
     let legacy = dir.join("config.enc");
     let dns_settings = dir.join("settings.json");
     let (tx, rx) = mpsc::channel();
     let scheduler = Scheduler(tx.clone());
     let worker = thread::spawn(move || {
+        let _lease = lease;
         let app = observer;
         // The handle must live for the lifetime of the worker. No raw address
         // or interface metadata is copied to logs, IPC, or the network.

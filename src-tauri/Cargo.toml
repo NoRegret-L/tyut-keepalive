@@ -6,7 +6,7 @@ license = "MPL-2.0"
 description = "TYUT campus network auto-login (Tauri desktop)"
 
 [workspace]
-members = ["crates/core"]
+members = ["crates/core", "crates/cli"]
 exclude = ["vendor/glib-0.18.5", "vendor/tauri-plugin-power-monitor"]
 default-members = ["."]
 resolver = "2"

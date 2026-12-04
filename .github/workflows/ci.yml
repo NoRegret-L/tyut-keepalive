@@ -21,3 +21,54 @@ jobs:
     with:
       os: ${{ matrix.os }}
       development_fast: true
+  linux-cli-focal:
+    name: Linux native CLI / Ubuntu 20.04
+    runs-on: ubuntu-22.04
+    container: ubuntu:20.04
+    env:
+      DEBIAN_FRONTEND: noninteractive
+    steps:
+      - name: Install CLI-only build prerequisites
+        run: |
+          apt-get update
+          apt-get install -y ca-certificates curl git build-essential pkg-config cmake libdbus-1-dev python3 binutils
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          shared-key: native-cli-focal
+          cache-bin: false
+      - name: Verify CLI has no GUI dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo tree --manifest-path src-tauri/Cargo.toml -p tyut-keepalive-cli --locked --edges normal,build --prefix none --color never > cli-tree.txt
+          if grep -E '^(tauri(-[^ ]+)?|wry|webkit2gtk(-sys)?|gtk(-sys)?|gdk(-sys)?|javascriptcore-rs(-sys)?|glib(-sys)?) v' cli-tree.txt; then
+            echo "GUI dependency leaked into CLI"
+            exit 1
+          fi
+      - name: Build native CLI on focal
+        run: cargo build --manifest-path src-tauri/Cargo.toml -p tyut-keepalive-cli --release --locked
+      - name: Verify dynamic dependency and GLIBC baseline
+        shell: bash
+        run: |
+          set -euo pipefail
+          binary=src-tauri/target/release/tyut-keepalive-cli
+          ldd "$binary"
+          ldd "$binary" > cli-ldd.txt
+          if grep -E 'not found|lib(webkit|gtk|gdk|javascriptcore)' cli-ldd.txt; then exit 1; fi
+          python3 -c 'import re, subprocess; s=subprocess.check_output(["readelf","--version-info","src-tauri/target/release/tyut-keepalive-cli"],text=True); versions=[tuple(map(int,x.split("."))) for x in re.findall(r"GLIBC_([0-9]+[.][0-9]+(?:[.][0-9]+)?)",s)]; assert versions and max(versions) <= (2,31), versions; print("Max GLIBC:", max(versions))'
+          "$binary" --version
+          "$binary" --help
+          python3 scripts/test_cli_smoke.py "$binary"
+      - name: Upload compatibility evidence (not a release)
+        uses: actions/upload-artifact@v4
+        with:
+          name: cli-focal-compatibility-evidence
+          path: |
+            cli-tree.txt
+            cli-ldd.txt
+          if-no-files-found: error
