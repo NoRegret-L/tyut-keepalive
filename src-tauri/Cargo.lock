@@ -3652,6 +3652,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "20675572f6f24e9e76ef639bc5552774ed45f1c30e2951e1e99c59888861c539"
 
 [[package]]
+name = "rcgen"
+version = "0.14.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8774e05a7d0de114588e6a28fe7e71694b82614ed569d86d8b389dfbc98b8ad8"
+dependencies = [
+ "ring",
+ "rustls-pki-types",
+ "time",
+ "yasna",
+]
+
+[[package]]
 name = "redox_syscall"
 version = "0.5.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5380,17 +5392,11 @@ checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
 
 [[package]]
 name = "tyut-keepalive"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
  "glib",
- "jiff 0.2.46",
- "keyring",
- "netdev",
- "netwatcher",
- "rand 0.9.5",
- "regex",
  "reqwest",
  "serde",
  "serde_json",
@@ -5401,25 +5407,38 @@ dependencies = [
  "tauri-plugin-power-monitor",
  "tauri-plugin-single-instance",
  "tauri-plugin-updater",
- "tyut-keepalive-core",
+ "tyut-keepalive-ipc",
 ]
 
 [[package]]
 name = "tyut-keepalive-cli"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "anyhow",
+ "async-io",
+ "auto-launch",
+ "base64 0.22.1",
+ "core-foundation 0.10.1",
  "dirs 6.0.0",
+ "event-listener",
+ "futures-util",
  "jiff 0.2.46",
+ "log",
+ "minisign-verify",
  "rpassword",
+ "semver",
  "serde",
  "serde_json",
+ "thiserror 2.0.21",
  "tyut-keepalive-core",
+ "tyut-keepalive-ipc",
+ "windows",
+ "zbus 5.19.0",
 ]
 
 [[package]]
 name = "tyut-keepalive-core"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -5432,6 +5451,23 @@ dependencies = [
  "reqwest",
  "serde",
  "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "tyut-keepalive-ipc"
+version = "0.8.0"
+dependencies = [
+ "anyhow",
+ "dirs 6.0.0",
+ "libc",
+ "rcgen",
+ "ring",
+ "rustls",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -6310,6 +6346,15 @@ checksum = "ec1cdab258fb55c0da61328dc52c8764709b249011b2cad0454c72f0bf10a1f6"
 dependencies = [
  "libc",
  "windows-sys 0.59.0",
+]
+
+[[package]]
+name = "yasna"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b5f6765e852b9b4dc8e2a76843e4d64d1cea8e79bcde0b6901aea8e7c7f08282"
+dependencies = [
+ "time",
 ]
 
 [[package]]

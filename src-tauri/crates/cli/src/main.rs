@@ -3,6 +3,17 @@
 use anyhow::{anyhow, bail, Context, Result};
 use serde::Deserialize;
 use serde_json::{json, Value};
+use tyut_keepalive_ipc as ipc;
+// Reuse the reviewed native platform backends without the Tauri plugin.
+#[path = "../../../vendor/tauri-plugin-power-monitor/src/platform/mod.rs"]
+mod platform;
+#[path = "../../../vendor/tauri-plugin-power-monitor/src/events.rs"]
+mod events;
+#[path = "../../../vendor/tauri-plugin-power-monitor/src/models.rs"]
+mod models;
+mod error;
+mod power;
+mod update;
 use std::{
     io::{self, BufRead, IsTerminal, Read, Write},
     path::{Path, PathBuf},
@@ -26,7 +37,14 @@ const HELP: &str = "TYUT Keepalive Rust CLI (development)\n\
   dns list           显示校园 DNS\n\
   dns set [IP ...]   设置 DNS，空列表使用系统 DNS\n\
   run                前台自动保活（Ctrl+C 退出）\n\
+  start / stop       启动或停止独立后台服务\n\
+  status [--json]    查询后台状态\n\
+  pause / resume     暂停或恢复\n\
+  reconnect          立即重连\n\
+  logs               运行记录\n\
+  autostart enable|disable|status  用户自启\n\
   serve              私有管道 JSONL 服务（供客户端使用）\n\
+  verify-update ARCHIVE SIG  校验签名更新归档（不自动覆盖）\n\
   --version          版本\n\
   --help             帮助\n\
 先退出旧 GUI；不要同时运行旧版 v0.7.0。";
@@ -51,6 +69,7 @@ fn dns_list(dir: &Path) -> Vec<String> {
 struct HostObserver {
     journal: Arc<Mutex<Journal>>,
     human: bool,
+    notification: Arc<Mutex<(u64, Option<Kind>)>>,
 }
 impl Observer for HostObserver {
     fn status(&self, status: &Status) {
@@ -58,7 +77,12 @@ impl Observer for HostObserver {
     }
     fn state(&self, status: &Status, observation: Option<bool>, authenticated: bool) {
         if let Ok(mut journal) = self.journal.lock() {
-            journal.state(status.state, observation, authenticated);
+            if let Some(kind) = journal.state(status.state, observation, authenticated) {
+                if let Ok(mut item) = self.notification.lock() {
+                    item.0 = item.0.wrapping_add(1);
+                    item.1 = Some(kind);
+                }
+            }
         }
     }
     fn context_changed(&self, kind: Kind) {
@@ -70,19 +94,27 @@ impl Observer for HostObserver {
 }
 
 struct Host {
-    dir: PathBuf,
     scheduler: Scheduler,
     status: SharedStatus,
     journal: Arc<Mutex<Journal>>,
     worker: Option<std::thread::JoinHandle<()>>,
+    _lease: Arc<ServiceLock>,
+    power: Option<power::Monitor>,
+    notification: Arc<Mutex<(u64, Option<Kind>)>>,
+    epoch: String,
 }
 impl Host {
     fn start(dir: PathBuf, human: bool) -> Result<Self> {
+        let lease = Arc::new(ServiceLock::acquire(&dir)?);
         let status = SharedStatus::default();
         let journal = Arc::new(Mutex::new(Journal::open(dir.join("telemetry"))));
-        let observer = HostObserver { journal: journal.clone(), human };
-        let (scheduler, worker) = state::start_worker(dir.clone(), status.clone(), observer)?;
-        Ok(Self { dir, scheduler, status, journal, worker: Some(worker) })
+        let notification = Arc::new(Mutex::new((0, None)));
+        let observer = HostObserver { journal: journal.clone(), human, notification: notification.clone() };
+        let (scheduler, worker) = state::start_worker_locked(dir.clone(), status.clone(), observer, lease.clone())?;
+        let power = power::Monitor::start(scheduler.clone());
+        let epoch = format!("{}-{}", std::process::id(), jiff::Timestamp::now());
+        Ok(Self { scheduler, status, journal, worker: Some(worker), _lease: lease,
+            power, notification, epoch })
     }
     fn send(&self, event: Event) -> Result<()> {
         self.scheduler.send(event).map_err(|e| anyhow!(e))
@@ -94,6 +126,7 @@ impl Host {
         Ok(Value::Null)
     }
     fn shutdown(&mut self) -> Result<()> {
+        self.power.take();
         if let Some(worker) = self.worker.take() {
             let _ = self.send(Event::Shutdown);
             worker.join().map_err(|_| anyhow!("后台调度器异常退出"))?;
@@ -102,9 +135,23 @@ impl Host {
     }
     fn dispatch(&mut self, command: Command) -> Result<Value> {
         match command {
-            Command::Status => Ok(serde_json::to_value(&*self.status.lock().map_err(|_| anyhow!("状态不可用"))?)?),
+            Command::Status => {
+                anyhow::ensure!(self.worker.as_ref().is_some_and(|w| !w.is_finished()), "后台调度器已退出");
+                let mut value = serde_json::to_value(&*self.status.lock().map_err(|_| anyhow!("状态不可用"))?)?;
+                let notification = self.notification.lock().map_err(|_| anyhow!("通知状态不可用"))?;
+                value["notificationSeq"] = json!(notification.0);
+                value["notification"] = json!(notification.1);
+                value["serviceEpoch"] = json!(self.epoch);
+                value["appVersion"] = json!(env!("CARGO_PKG_VERSION"));
+                Ok(value)
+            },
             Command::Telemetry => Ok(serde_json::to_value(self.journal.lock().map_err(|_| anyhow!("统计不可用"))?.snapshot())?),
-            Command::DnsList => Ok(json!(dns_list(&self.dir))),
+            Command::DnsList => {
+                let (tx, rx) = mpsc::channel();
+                self.send(Event::GetDnsServers(tx))?;
+                let servers = rx.recv().context("后台调度器已停止")?;
+                Ok(json!(servers.into_iter().map(|ip| ip.to_string()).collect::<Vec<_>>()))
+            },
             Command::DnsSet { servers } => {
                 let servers = dns::parse_servers(&servers)?;
                 self.reply(|tx| Event::SetDnsServers(servers, tx))
@@ -118,6 +165,10 @@ impl Host {
             }
             Command::Clear => self.reply(Event::Clear),
             Command::Notifications { enabled } => Ok(json!(self.journal.lock().map_err(|_| anyhow!("统计不可用"))?.set_enabled(enabled).map_err(|e| anyhow!(e))?)),
+            Command::Suspend => { self.send(Event::Suspend)?; Ok(Value::Null) }
+            Command::Wake => { self.send(Event::Wake)?; Ok(Value::Null) }
+            Command::AutostartStatus => Ok(json!(autostart(None)?)),
+            Command::AutostartSet { enabled } => Ok(json!(autostart(Some(enabled))?)),
             Command::Shutdown => { self.shutdown()?; Ok(Value::Null) }
         }
     }
@@ -132,7 +183,8 @@ impl Drop for Host {
 enum Command {
     Status, Telemetry, DnsList, DnsSet { servers: Vec<String> },
     Reconnect, Pause, Resume, Setup { account: String, password: String },
-    Clear, Notifications { enabled: bool }, Shutdown,
+    Clear, Notifications { enabled: bool }, Shutdown, Suspend, Wake,
+    AutostartStatus, AutostartSet { enabled: bool },
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -180,6 +232,36 @@ fn serve(dir: PathBuf) -> Result<()> {
     host.shutdown()
 }
 
+fn daemon(dir: PathBuf, human: bool) -> Result<()> {
+    let mut host = Host::start(dir.clone(), human)?;
+    let server = ipc::server::Server::bind(&dir)?;
+    loop {
+        if server.accept(|value| {
+            let command = serde_json::from_value::<Command>(value).map_err(|_| anyhow!("IPC 请求无效"));
+            let stop = matches!(&command, Ok(Command::Shutdown));
+            (command.and_then(|c| host.dispatch(c)), stop)
+        })? { break; }
+    }
+    host.shutdown()
+}
+
+fn autostart(enabled: Option<bool>) -> Result<bool> {
+    let exe = std::env::current_exe()?;
+    let mut builder = auto_launch::AutoLaunchBuilder::new();
+    builder.set_app_name(APP_IDENTIFIER).set_app_path(exe.to_str().context("路径不是 UTF-8")?).set_args(&["daemon"]);
+    #[cfg(target_os = "linux")]
+    builder.set_linux_launch_mode(auto_launch::LinuxLaunchMode::Systemd);
+    #[cfg(target_os = "macos")]
+    builder.set_macos_launch_mode(auto_launch::MacOSLaunchMode::LaunchAgent);
+    let launcher = builder.build()?;
+    match enabled {
+        Some(true) => launcher.enable()?,
+        Some(false) => launcher.disable()?,
+        None => (),
+    }
+    Ok(launcher.is_enabled()?)
+}
+
 fn main_result() -> Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     let args: Vec<_> = args.iter().map(String::as_str).collect();
@@ -190,33 +272,49 @@ fn main_result() -> Result<()> {
     }
     let dir = data_dir()?;
     match args.as_slice() {
-        ["run"] => {
-            let mut host = Host::start(dir, true)?;
-            // Foreground process: terminal or OS service manager owns lifetime.
-            let worker = host.worker.take().expect("worker started");
-            worker.join().map_err(|_| anyhow!("后台调度器异常退出"))?;
-        }
+        ["verify-update", archive, signature] => println!("签名及版本验证通过：{}", update::verify(Path::new(archive), Path::new(signature))?),
+        ["run"] => daemon(dir, true)?,
         ["serve"] => serve(dir)?,
+        ["daemon"] => daemon(dir, false)?,
+        ["start"] => { println!("{}", ipc::ensure_running(&std::env::current_exe()?)?); }
+        ["status"] | ["status", "--json"] => println!("{}", ipc::status()?),
+        ["stop"] => { ipc::call(json!({"command":"shutdown"}))?; }
+        ["pause"] => { ipc::call(json!({"command":"pause"}))?; }
+        ["resume"] => { ipc::call(json!({"command":"resume"}))?; }
+        ["reconnect"] => { ipc::call(json!({"command":"reconnect"}))?; }
+        ["logs"] => println!("{}", ipc::call(json!({"command":"telemetry"}))?),
+        ["autostart", "status"] => println!("{}", autostart(None)?),
+        ["autostart", "enable"] => println!("{}", autostart(Some(true))?),
+        ["autostart", "disable"] => println!("{}", autostart(Some(false))?),
         ["setup"] => {
             anyhow::ensure!(io::stdin().is_terminal(), "请在终端交互设置凭据");
-            let _lease = ServiceLock::acquire(&dir)?;
             eprint!("校园网账号："); io::stderr().flush()?;
             let mut account = String::new();
             io::stdin().read_line(&mut account)?;
             let password = rpassword::prompt_password("校园网密码：")?;
-            credentials::save(&dir.join("config.enc"), &encoded(&account, &password)?)?;
+            if ipc::status().is_ok() {
+                ipc::call(json!({"command":"setup","account":account.trim(),"password":password}))?;
+            } else {
+                let _lease = ServiceLock::acquire(&dir)?;
+                credentials::save(&dir.join("config.enc"), &encoded(&account, &password)?)?;
+            }
             println!("凭据已保存到系统凭据库。");
         }
         ["clear"] => {
-            let _lease = ServiceLock::acquire(&dir)?;
-            credentials::clear(&dir.join("config.enc"))?;
+            if ipc::status().is_ok() { ipc::call(json!({"command":"clear"}))?; }
+            else { let _lease = ServiceLock::acquire(&dir)?; credentials::clear(&dir.join("config.enc"))?; }
             println!("凭据已清除。");
         }
-        ["dns", "list"] => println!("{}", serde_json::to_string_pretty(&dns_list(&dir))?),
+        ["dns", "list"] => {
+            let value = if ipc::status().is_ok() { ipc::call(json!({"command":"dns-list"}))? }
+                else { json!(dns_list(&dir)) };
+            println!("{}", serde_json::to_string_pretty(&value)?);
+        },
         ["dns", "set", servers @ ..] => {
-            let _lease = ServiceLock::acquire(&dir)?;
-            let servers = dns::parse_servers(&servers.iter().map(|s| s.to_string()).collect::<Vec<_>>())?;
-            dns::save_servers(&dir.join("settings.json"), &servers)?;
+            let values = servers.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+            let servers = dns::parse_servers(&values)?;
+            if ipc::status().is_ok() { ipc::call(json!({"command":"dns-set","servers":values}))?; }
+            else { let _lease = ServiceLock::acquire(&dir)?; dns::save_servers(&dir.join("settings.json"), &servers)?; }
             println!("DNS 配置已保存。");
         }
         _ => bail!("不支持的命令；请运行 --help"),

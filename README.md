@@ -1,8 +1,8 @@
 # TYUT Keepalive
 
-太原理工大学校园网自动认证与保活桌面工具，基于 Rust 和 Tauri 2。官方仓库：[NoRegret-L/tyut-keepalive](https://github.com/NoRegret-L/tyut-keepalive)。
+太原理工大学校园网自动认证与保活工具，采用原生 Rust CLI 后台与 Tauri 2 GUI 客户端。官方仓库：[NoRegret-L/tyut-keepalive](https://github.com/NoRegret-L/tyut-keepalive)。
 
-> v0.6.0 为待验收开发版本；已发布的 v0.5.0 为手动下载安装版，当前正式版以 Releases 为准。PR 与主分支执行 Windows、macOS、Linux 三平台 CI；正式发布仍需完成适用的签名、许可证与真机验收。
+> CLI-first 开发版本正在验收，已发布版本以 Releases 为准。Windows/macOS 提供 GUI 与独立 CLI；Linux 仅提供 CLI。
 
 ## 安装与使用
 
@@ -10,15 +10,28 @@
 
 | 平台 | 计划提供的安装包 | 注意事项 |
 | --- | --- | --- |
-| Windows x64 | MSI | 按安装器提示安装，需 WebView2 |
-| macOS Universal（Intel / Apple Silicon，开发版目标） | DMG | 拖入应用程序目录；实际兼容性和系统签名仍需验证 |
-| Linux x64 | DEB、AppImage | DEB 使用系统包管理器升级；AppImage 在配置可信更新公钥后才支持签名更新 |
+| Windows x64 | MSI（内置 CLI）或独立 CLI ZIP | 按安装器提示安装，需 WebView2 |
+| macOS Universal（Intel / Apple Silicon） | DMG（内置 CLI）或独立 CLI tar.gz | 拖入应用程序目录；实际兼容性和系统签名仍需验证 |
+| Linux x64 | CLI tar.gz | Ubuntu 20.04 / GLIBC 2.31 为 CI 基线；不需要 WebView |
 
 1. 打开应用，在连接设置中输入校园网账号和密码，保存凭据。
 2. 概览页查看实时状态、最近检测和认证时间、观测中断及在线时长。
 3. 设置页可切换浅色、深色及系统主题，开启自启和系统通知（通知默认关闭）。
 4. 关闭窗口会隐藏至托盘；无托盘时降级为最小化。彻底退出才结束后台服务，自启需单独关闭。
 5. 暂停保活不会注销当前网络，且仅对本次运行有效；唤醒和网络变化不会自动解除暂停。密码被拒绝后自动重试停止。
+
+### 独立 CLI
+```sh
+tyut-keepalive-cli setup
+tyut-keepalive-cli start
+tyut-keepalive-cli status --json
+tyut-keepalive-cli pause
+tyut-keepalive-cli resume
+tyut-keepalive-cli dns list
+tyut-keepalive-cli autostart enable
+tyut-keepalive-cli stop
+```
+Linux 使用当前用户的 Secret Service，需可用的 D-Bus 用户会话和已解锁的密钥库。不要 sudo 运行。升级前退出旧 GUI；旧版 Linux DEB/AppImage 自启需手动关闭。独立 CLI 与 GUI 共用用户数据、服务及凭据，不要并行运行旧版独立后台。
 
 ## 日志、凭据与安全
 
@@ -32,7 +45,7 @@
 
 ## 签名更新
 
-关于页在配置有效公钥后启动检查一次，并提供手动检查；安装必须由用户确认。官方 updater 使用 HTTPS、Minisign 签名和签名版本绑定，禁止降级。未配置公钥时更新停用，构建仍可用于开发。DEB 等系统包管理器安装方式不保证应用内更新。
+关于页在配置有效公钥后启动检查一次，并提供手动检查；安装必须由用户确认。官方 updater 使用 HTTPS、Minisign 签名和签名版本绑定，禁止降级。未配置公钥时更新停用，构建仍可用于开发。GUI 自动更新仅支持 Windows/macOS；独立 CLI 提供签名压缩包，需核验签名并停止后台后手动替换。Linux 旧版 GUI 不再提供更新目标。下载更高版本的独立 CLI 归档及同名 `.sig` 后，执行 `tyut-keepalive-cli verify-update ARCHIVE SIG`（用实际文件名替换参数）。校验通过后执行 `tyut-keepalive-cli stop`，解压替换可执行文件并重新启动；不要在运行时覆盖 Windows 可执行文件。
 
 发布维护者在可信本机运行：
 
@@ -43,32 +56,20 @@ npm run tauri -- signer generate -w ~/.tauri/tyut-keepalive.key
 
 仅将 .pub 文件内容填入 src-tauri/tauri.conf.json 的 plugins.updater.pubkey。私钥和密码应保存于 GitHub Actions Secrets（TAURI_SIGNING_PRIVATE_KEY、TAURI_SIGNING_PRIVATE_KEY_PASSWORD），不得提交或发送给他人。丢失私钥可能使既有安装无法安全升级。更新签名不是 Windows Authenticode 或 macOS Developer ID 签名的替代品。
 
-正式发布前须统一 package.json、package-lock.json、Cargo.toml、Cargo.lock、tauri.conf.json 中的应用版本，并由维护者确认发布标签。发布工作流先完成三平台严格锁定测试、RustSec 审计和公钥/标签检查，再签名构建上传草稿；更新清单包含 Windows、Linux 及 macOS 双架构后才公开 Release。v0.6.0 当前未配置可信更新公钥，尚未创建正式标签、未完成真实签名升级测试。手动安装版不提供自动更新清单或签名。
+正式发布须统一所有 workspace 版本。发布工作流生成签名草稿；通过 CI、系统签名及实机验收前不公开。CLI 与 GUI 共享相同构建源码。
 
 ## 源码开发
 
 安装 Rust stable、Node.js 24、Python 3.11+ 及 [Tauri 平台依赖](https://v2.tauri.app/start/prerequisites/)。
 
-Ubuntu/Debian 参考依赖：
-
+Linux CLI 构建：
 ```sh
-sudo apt-get update
-sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev
+sudo apt-get install -y build-essential pkg-config cmake libdbus-1-dev
+cargo build --manifest-path src-tauri/Cargo.toml -p tyut-keepalive-cli --release --locked
+cargo test --manifest-path src-tauri/Cargo.toml -p tyut-keepalive-core -p tyut-keepalive-cli -p tyut-keepalive-ipc --locked
 ```
 
-```sh
-npm ci
-npm run tauri -- dev
-npm run check:html
-node --test scripts/test_ui.mjs
-python scripts/check_security.py
-cargo test --manifest-path src-tauri/Cargo.toml --locked
-cargo check --manifest-path src-tauri/Cargo.toml --release --locked
-cargo install cargo-audit --version 0.23.0 --locked
-cargo audit --file src-tauri/Cargo.lock
-python scripts/check_glib_backport.py --audit-lock /tmp/tyut-registry-audit.lock
-cargo audit --file /tmp/tyut-registry-audit.lock
-```
+Windows/macOS GUI 本地开发先用同一构建模式编译 CLI，再运行 GUI，两个可执行文件须位于同一目录。
 
 开发检查采用锁定依赖；新增依赖的提交阶段可临时由开发 CI 生成 Cargo.lock 产物，维护者校验提交后须恢复严格锁定。正式发布始终严格锁定。
 
@@ -78,7 +79,7 @@ cargo audit --file /tmp/tyut-registry-audit.lock
 
 ## 独立测试安装包
 
-开发分支的 [Independent Test Installers](https://github.com/NoRegret-L/tyut-keepalive/actions/workflows/test-build.yml) 默认仅生成 Actions Artifacts；维护者可在官方仓库手动运行工作流发布按提交 SHA 标识的独立 prerelease，不覆盖旧资产、不设为 latest。选择成功运行的 Windows MSI、Linux DEB/AppImage 或 macOS Universal DMG；压缩包内含 SHA256SUMS.txt 和 BUILD-INFO.json。测试版独立安装、凭据及自启，不启用更新，不配置系统代码签名。详细验收步骤见 [独立测试版说明](docs/v0.4.0-test-build.md)。
+独立测试工作流仅上传 Actions Artifacts，Windows/macOS 生成 GUI 安装包，Linux 生成 CLI 压缩包；使用独立测试标识与凭据，不启用正式更新。
 
 ### 本地故障诊断
 

@@ -46,4 +46,17 @@ with tempfile.TemporaryDirectory() as directory:
     assert replies[2]["ok"] is True, replies
     # A completed child releases the lease; an abandoned lock file is harmless.
     run("dns", "set", *defaults)
+    run("start")
+    try:
+        assert json.loads(run("status", "--json").stdout)["appVersion"]
+        run("pause")
+        assert json.loads(run("status", "--json").stdout)["paused"] is True
+        run("dns", "set", "1.1.1.1")
+        assert json.loads(run("dns", "list").stdout) == ["1.1.1.1"]
+        run("resume")
+        assert json.loads(run("status", "--json").stdout)["paused"] is False
+        assert run("daemon", check=False).returncode != 0
+    finally:
+        run("stop")
+    assert run("status", check=False).returncode != 0
 print("Native CLI smoke passed; no real campus credentials or network login used.")

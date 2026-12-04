@@ -22,7 +22,6 @@ def main(folder, tag):
         for suffix, targets in [
             (".msi", ["windows-x86_64"]),
             (".app.tar.gz", ["darwin-aarch64", "darwin-x86_64"]),
-            (".AppImage", ["linux-x86_64"]),
         ]:
             matches = [p for p in files.values() if p.name.endswith(suffix)]
             require(len(matches) == 1, "missing or ambiguous " + suffix)
@@ -37,7 +36,16 @@ def main(folder, tag):
             for target in targets:
                 platforms[target] = item
             expected.update([payload.name, sig.name])
-    for suffix in (".dmg", ".deb"):
+        for platform, suffix in [("windows-x64", ".zip"), ("macos-universal", ".tar.gz"), ("linux-x64", ".tar.gz")]:
+            name = f"TYUT-Keepalive-CLI-{tag}-{platform}{suffix}"
+            require(name in files and name + ".sig" in files, "missing signed CLI archive " + name)
+            raw = Path(tmp) / "cli.minisig"
+            raw.write_bytes(base64.b64decode(files[name + ".sig"].read_text(encoding="ascii").strip(), validate=True))
+            subprocess.run(["minisign", "-V", "-m", str(files[name].resolve()), "-p", str(key), "-x", str(raw)], check=True)
+            comments = [l for l in raw.read_text().splitlines() if l.startswith("trusted comment:")]
+            require(len(comments) == 1 and "version:" + cfg["version"] in comments[0].split("\t"), "CLI signature version mismatch")
+            expected.update([name, name + ".sig"])
+    for suffix in (".dmg",):
         matches = [p.name for p in files.values() if p.name.endswith(suffix)]
         require(len(matches) == 1, "missing or ambiguous " + suffix)
         expected.update(matches)
@@ -45,7 +53,7 @@ def main(folder, tag):
     manifest = {"version": cfg["version"], "notes": "TYUT Keepalive " + tag, "platforms": platforms}
     check(manifest, tag, [{"name": name, "size": p.stat().st_size} for name, p in files.items()])
     (folder / "latest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
-    print("All three updater package signatures verified with the compiled public key; four architecture entries.")
+    print("All GUI and CLI package signatures verified with the compiled public key.")
 
 if __name__ == "__main__":
     main(Path(sys.argv[1]), sys.argv[2])

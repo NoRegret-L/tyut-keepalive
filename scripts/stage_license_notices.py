@@ -150,7 +150,8 @@ def main():
     for component in approval.get("application_components", []):
         manifest = (ROOT / component["manifest"]).resolve()
         require(manifest in {(ROOT / "src-tauri/crates/core/Cargo.toml").resolve(),
-                             (ROOT / "src-tauri/crates/cli/Cargo.toml").resolve()},
+                             (ROOT / "src-tauri/crates/cli/Cargo.toml").resolve(),
+                             (ROOT / "src-tauri/crates/ipc/Cargo.toml").resolve()},
                 "unreviewed first-party component path")
         pkg = tomllib.loads(manifest.read_text(encoding="utf-8"))["package"]
         require(all(pkg[k] == component[k] for k in ("name", "version", "license"))

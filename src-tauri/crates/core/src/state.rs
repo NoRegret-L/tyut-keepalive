@@ -98,6 +98,7 @@ pub enum Event {
     Wake,
     NetworkChanged,
     SetDnsServers(Vec<IpAddr>, Reply),
+    GetDnsServers(Sender<Vec<IpAddr>>),
     Save(config::Credentials, Reply),
     Clear(Reply),
     Shutdown,
@@ -254,7 +255,13 @@ fn launch(
 /// Start the native worker. The host owns the returned control handle and
 /// may join the worker after sending Shutdown. No GUI event loop is required.
 pub fn start_worker(dir: PathBuf, shared: SharedStatus, observer: impl Observer) -> Result<(Scheduler, thread::JoinHandle<()>)> {
-    let lease = crate::ownership::ServiceLock::acquire(&dir)?;
+    let lease = Arc::new(crate::ownership::ServiceLock::acquire(&dir)?);
+    start_worker_locked(dir, shared, observer, lease)
+}
+
+/// The host retains a clone of the lease while the endpoint is live.
+pub fn start_worker_locked(dir: PathBuf, shared: SharedStatus, observer: impl Observer,
+    lease: Arc<crate::ownership::ServiceLock>) -> Result<(Scheduler, thread::JoinHandle<()>)> {
     let legacy = dir.join("config.enc");
     let dns_settings = dir.join("settings.json");
     let (tx, rx) = mpsc::channel();
@@ -402,7 +409,9 @@ pub fn start_worker(dir: PathBuf, shared: SharedStatus, observer: impl Observer)
                     app.context_changed(Kind::NetworkChanged);
                     publish(&app, &shared, &mut status, ConnectionState::Checking, "网络接口变化，重新检查");
                 }
+                Ok(Event::GetDnsServers(reply)) => { let _ = reply.send(dns_servers.clone()); }
                 Ok(Event::SetDnsServers(servers, reply)) => {
+                    if servers == dns_servers { let _ = reply.send(Ok(())); continue; }
                     let result = dns::save_servers(&dns_settings, &servers)
                         .map_err(|error| error.to_string());
                     if result.is_ok() {

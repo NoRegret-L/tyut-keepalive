@@ -2,21 +2,18 @@ name: Release
 on:
   push:
     tags: ['v*']
-    # One-time, maintainer-authorized v0.7.0 release; future tags remain draft-only.
-    branches: [feat/v0.7.0-signed-updater]
-    paths: ['.github/workflows/release.yml']
 permissions:
   contents: read
 concurrency:
-  group: release-${{ github.ref_type == 'branch' && 'v0.7.0' || github.ref_name }}
+  group: release-${{ github.ref_name }}
   cancel-in-progress: false
 env:
   SOURCE_SHA: ${{ github.sha }}
-  RELEASE_TAG: ${{ github.ref_type == 'branch' && 'v0.7.0' || github.ref_name }}
+  RELEASE_TAG: ${{ github.ref_name }}
   APPIMAGE_EXTRACT_AND_RUN: '1'
 jobs:
   trust:
-    if: github.repository == 'NoRegret-L/tyut-keepalive' && (github.ref_type == 'tag' || (github.ref == 'refs/heads/feat/v0.7.0-signed-updater' && github.actor == 'NoRegret-L' && github.triggering_actor == 'NoRegret-L'))
+    if: github.repository == 'NoRegret-L/tyut-keepalive' && github.ref_type == 'tag'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -113,23 +110,12 @@ jobs:
             target: universal-apple-darwin
             bundles: app,dmg
             extensions: dmg
-          - os: ubuntu-latest
-            platform: linux
-            arch: x64
-            target: x86_64-unknown-linux-gnu
-            bundles: deb,appimage
-            extensions: deb,AppImage
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ env.SOURCE_SHA }}
           persist-credentials: false
-      - name: Install Linux dependencies
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -179,6 +165,10 @@ jobs:
           mapping = {"license-evidence/" + name: "licenses/" + name for name in [*sorted(expected), "SHA256SUMS.txt"]}
           (root / "tauri.signed.generated.json").write_text(json.dumps({"bundle":{"resources":mapping,"createUpdaterArtifacts":True}}), encoding="utf-8")
           PY
+      - name: Prepare native CLI sidecar and standalone archive
+        run: |
+          python scripts/prepare_cli_sidecar.py --target "${{ matrix.target }}" --config src-tauri/tauri.signed.generated.json
+          python scripts/package_cli.py --target "${{ matrix.target }}" --output cli-output --notices src-tauri/license-evidence
       - name: Build and sign production installers using Tauri
         shell: bash
         env:
@@ -216,18 +206,6 @@ jobs:
               if not dest.exists():
                   shutil.copyfile(file, dest)
           PY
-      - name: Verify Linux DEB and AppImage embedded notices
-        if: runner.os == 'Linux'
-        shell: bash
-        run: |
-          set -euo pipefail
-          python scripts/verify_license_bundle.py --resources src-tauri/license-evidence --deb release-output/*.deb
-          image=$(realpath release-output/*.AppImage)
-          chmod +x "$image"
-          mkdir "$RUNNER_TEMP/appimage-inspection"
-          (cd "$RUNNER_TEMP/appimage-inspection" && env -u APPIMAGE_EXTRACT_AND_RUN "$image" --appimage-extract > /dev/null)
-          python scripts/verify_license_bundle.py --resources src-tauri/license-evidence --directory "$RUNNER_TEMP/appimage-inspection/squashfs-root"
-          find "$RUNNER_TEMP/appimage-inspection/squashfs-root" -type f -printf '%P\n' | sort > "$RUNNER_TEMP/native-linux.txt"
       - name: Verify macOS DMG embedded notices
         if: runner.os == 'macOS'
         shell: bash
@@ -264,13 +242,63 @@ jobs:
           name: signed-native-inventory-${{ matrix.platform }}
           path: ${{ runner.temp }}/native-${{ matrix.platform }}.txt
           if-no-files-found: error
+      - name: Sign standalone CLI archive
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          for archive in cli-output/*; do
+            npm run tauri -- signer sign --app-version "${RELEASE_TAG#v}" "$archive"
+          done
+          cp cli-output/* release-output/
       - uses: actions/upload-artifact@v4
         with:
           name: signed-installer-${{ matrix.platform }}
           path: release-output/
           if-no-files-found: error
+  linux_cli:
+    needs: [trust, notices]
+    runs-on: ubuntu-22.04
+    container: ubuntu:20.04
+    env:
+      DEBIAN_FRONTEND: noninteractive
+    steps:
+      - run: |
+          apt-get update
+          apt-get install -y ca-certificates curl git build-essential pkg-config cmake libdbus-1-dev python3 binutils
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-gnu
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          shared-key: native-cli-focal
+          cache-bin: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: signed-release-notices
+          path: src-tauri/license-evidence
+      - name: Test and build CLI on focal
+        run: |
+          cargo test --manifest-path src-tauri/Cargo.toml -p tyut-keepalive-cli -p tyut-keepalive-core -p tyut-keepalive-ipc --locked
+          python3 scripts/prepare_cli_sidecar.py --target x86_64-unknown-linux-gnu
+          python3 scripts/test_cli_smoke.py src-tauri/binaries/tyut-keepalive-cli-x86_64-unknown-linux-gnu
+          python3 scripts/package_cli.py --target x86_64-unknown-linux-gnu --output release-output --notices src-tauri/license-evidence
+      - uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-linux-cli
+          path: release-output/
+          if-no-files-found: error
   assemble:
-    needs: [trust, verify, notices, bundle]
+    needs: [trust, verify, notices, bundle, linux_cli]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -290,6 +318,20 @@ jobs:
         with:
           name: signed-release-notices
           path: notices
+      - uses: actions/download-artifact@v4
+        with:
+          name: unsigned-linux-cli
+          path: release-output
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Sign Linux CLI archive on the current runner
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          npm ci
+          npm run tauri -- signer sign --app-version "${RELEASE_TAG#v}" release-output/*-linux-x64.tar.gz
       - name: Verify actual signatures and assemble complete manifest
         shell: bash
         run: |
@@ -306,7 +348,7 @@ jobs:
           name: signed-release-candidate-${{ github.sha }}
           path: release-output/
           if-no-files-found: error
-      - name: Create verified draft and publish the explicitly authorized v0.7.0
+      - name: Create verified draft (never auto-publish)
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -314,45 +356,10 @@ jobs:
         run: |
           set -euo pipefail
           test "$GH_REPO" = NoRegret-L/tyut-keepalive
-          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            echo "Existing release found; refusing to overwrite."
-            exit 1
-          fi
-          if [ "$GITHUB_REF_TYPE" = branch ]; then
-            test "$GITHUB_REF" = refs/heads/feat/v0.7.0-signed-updater
-            test "$GITHUB_ACTOR" = NoRegret-L
-            test "$GITHUB_TRIGGERING_ACTOR" = NoRegret-L
-            test "$RELEASE_TAG" = v0.7.0
-            # The production build and every platform check have passed for SOURCE_SHA.
-            # Confirm the exact PR head and unchanged base before merging; never force.
-            test "$(gh api "repos/$GH_REPO/pulls/20" --jq .head.sha)" = "$SOURCE_SHA"
-            test "$(gh api "repos/$GH_REPO/pulls/20" --jq .head.repo.full_name)" = "$GH_REPO"
-            test "$(gh api "repos/$GH_REPO/pulls/20" --jq .base.ref)" = main
-            test "$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)" = 0f679f92273a6e1f60bdaa4e721ee7031fb8ba0d
-            test "$(gh api "repos/$GH_REPO/pulls/20" --jq .draft)" = false
-            # No tag may be replaced, even on a retry.
-            if gh api "repos/$GH_REPO/git/ref/tags/$RELEASE_TAG" >/dev/null 2>&1; then
-              echo "Existing tag found; refusing to overwrite."
-              exit 1
-            fi
-            merge_sha=$(gh api --method PUT "repos/$GH_REPO/pulls/20/merge" -f sha="$SOURCE_SHA" -f merge_method=merge --jq 'select(.merged == true) | .sha')
-            test -n "$merge_sha"
-            test "$(gh api "repos/$GH_REPO/git/commits/$merge_sha" --jq .tree.sha)" = "$(gh api "repos/$GH_REPO/git/commits/$SOURCE_SHA" --jq .tree.sha)"
-            # Tag the exact built source, not a different merge commit.
-            gh api --method POST "repos/$GH_REPO/git/refs" -f ref="refs/tags/$RELEASE_TAG" -f sha="$SOURCE_SHA" --silent
-          fi
           test "$(gh api "repos/$GH_REPO/commits/$RELEASE_TAG" --jq .sha)" = "$SOURCE_SHA"
-          notes="签名更新候选；Windows MSI、macOS Universal、Linux AppImage 支持应用内更新。DEB 手动安装。必须完成签名更新端到端、实机及原生库许可证验收后才可公开。源码：$SOURCE_SHA"
-          if [ "$GITHUB_REF_TYPE" = branch ]; then
-            notes="v0.7.0 正式签名更新版。Windows MSI、macOS Universal、Linux AppImage 支持应用内更新；DEB 手动安装。CI 三平台验证、更新签名、SHA256 及随包许可证资源校验通过。维护者授权直接发布；真实校园网、最终用户设备与原生库许可证的完整人工验收尚未完成；系统级代码签名及公证未确认。Tauri 更新签名不等同于系统代码签名。源码：$SOURCE_SHA"
-          fi
-          gh release create "$RELEASE_TAG" release-output/* --verify-tag --draft --latest=false --title "TYUT Keepalive $RELEASE_TAG" --notes "$notes"
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then exit 1; fi
+          gh release create "$RELEASE_TAG" release-output/* --verify-tag --draft --latest=false --title "TYUT Keepalive $RELEASE_TAG" --notes "CLI-first signed candidate: Windows/macOS GUI + CLI; Linux CLI only. Requires native acceptance before publishing. Source: $SOURCE_SHA"
           test "$(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft)" = true
           mkdir "$RUNNER_TEMP/remote-draft"
           gh release download "$RELEASE_TAG" --dir "$RUNNER_TEMP/remote-draft"
           diff -qr release-output "$RUNNER_TEMP/remote-draft"
-          if [ "$GITHUB_REF_TYPE" = branch ]; then
-            gh release edit "$RELEASE_TAG" --draft=false --prerelease=false --latest
-            test "$(gh release view "$RELEASE_TAG" --json isDraft,isPrerelease --jq '(.isDraft == false and .isPrerelease == false)')" = true
-            test "$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)" = "$RELEASE_TAG"
-          fi

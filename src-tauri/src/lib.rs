@@ -3,12 +3,9 @@
 mod commands;
 mod state;
 mod tray;
-mod telemetry;
 mod updates;
-pub(crate) use tyut_keepalive_core::{core, wall_clock, log, APP_IDENTIFIER, APP_DISPLAY_NAME, TEST_BUILD};
+pub(crate) use tyut_keepalive_ipc::{log, APP_IDENTIFIER, APP_DISPLAY_NAME, TEST_BUILD};
 use tauri::Manager;
-
-pub(crate) type SharedStatus = state::SharedStatus;
 
 fn identity_matches(identifier: &str) -> bool {
     identifier == APP_IDENTIFIER
@@ -16,8 +13,6 @@ fn identity_matches(identifier: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use crate::state::Status;
-
     #[test]
     fn build_identity_matches_only_its_own_namespace() {
         assert!(super::identity_matches(super::APP_IDENTIFIER));
@@ -27,27 +22,10 @@ mod tests {
             assert!(!super::identity_matches("com.tyut.keepalive.test"));
         }
     }
-    #[test]
-    fn status_serializes_camel_case() {
-        let status = Status {
-            state: crate::state::ConnectionState::Online,
-            account: "d****03".into(),
-            last_check: "2026-11-26 15:00:00".into(),
-            last_login: "尚未登录".into(),
-            message: "网络正常".into(),
-            ..Default::default()
-        };
-        let json = serde_json::to_string(&status).unwrap();
-        assert!(json.contains("\"lastCheck\""));
-        assert!(json.contains("\"lastLogin\""));
-    }
-
-
 }
 
 pub fn run() {
     let from_autostart = std::env::args().any(|arg| arg == "--from-autostart");
-    let shared: SharedStatus = std::sync::Arc::new(std::sync::Mutex::new(state::Status::default()));
     // Fail closed before any plugin accesses local data or registers an instance.
     // A test feature must never run with the production Tauri identifier, or vice versa.
     let context = tauri::generate_context!();
@@ -61,8 +39,7 @@ pub fn run() {
             }
         }))
         .plugin(tauri_plugin_notification::init())
-        .manage(updates::UpdateState::default())
-        .plugin(tauri_plugin_power_monitor::init());
+        .manage(updates::UpdateState::default());
     // Do not even register the updater in a test build, regardless of future
     // changes to a public key in the base configuration.
     let app = if TEST_BUILD { app } else {
@@ -80,8 +57,7 @@ pub fn run() {
             Some(vec!["--from-autostart"]),
         ))
     };
-    let app = app.manage(shared.clone())
-        .invoke_handler(tauri::generate_handler![
+    let app = app.invoke_handler(tauri::generate_handler![
             commands::get_status,
             commands::get_dns_servers,
             commands::set_dns_servers,
@@ -100,23 +76,13 @@ pub fn run() {
             commands::hide_window,
         ])
         .setup(move |app| {
-            telemetry::init(app.handle())?;
             if tray::create_tray(app.handle()).is_err() {
                 log("系统托盘初始化失败，使用窗口降级");
             }
-            state::start_worker(app.handle().clone(), shared)?;
+            state::start_client(app.handle().clone());
             if !from_autostart || !tray::is_tray_available() {
                 if let Some(window) = app.get_webview_window("main") {
                     let _ = window.show();
-                }
-            }
-            // [设计意图/根因] -> 旧版本自启项没有 --from-autostart 参数
-            // [理论先验/数学假设] -> 插件 enable 会覆盖同名自启项并写入当前参数
-            // [机制闭环解释] -> 已开启自启的用户升级后自动获得静默启动，无需手动开关
-            {
-                use tauri_plugin_autostart::ManagerExt;
-                if app.autolaunch().is_enabled().unwrap_or(false) {
-                    let _ = app.autolaunch().enable();
                 }
             }
             Ok(())

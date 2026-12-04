@@ -82,6 +82,13 @@ def main():
     test_cfg = json.loads((ROOT / "src-tauri/tauri.test.conf.json").read_text(encoding="utf-8"))
     require(package["version"] == package_lock["version"] == package_lock["packages"][""]["version"]
             == cargo["package"]["version"] == root_packages[0]["version"] == test_cfg["version"] == version, "version mismatch")
+    for component in ("core", "cli", "ipc"):
+        manifest = tomllib.loads((ROOT / f"src-tauri/crates/{component}/Cargo.toml").read_text(encoding="utf-8"))
+        name = "tyut-keepalive-" + component
+        matching = [p for p in cargo_lock["package"] if p["name"] == name and "source" not in p]
+        require(manifest["package"]["name"] == name and manifest["package"]["version"] == version
+                and len(matching) == 1 and matching[0]["version"] == version, "workspace version mismatch")
+
     # Check public key structure in normal CI too, without exposing Secrets.
     if updater["pubkey"] or args.release or args.enable_bundling:
         try:

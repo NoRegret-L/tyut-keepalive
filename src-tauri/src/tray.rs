@@ -7,34 +7,35 @@ use tauri::{
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     AppHandle, Emitter, Manager,
 };
-use crate::state::{ConnectionState, Event, Scheduler, Status};
+use serde_json::{json, Value};
 
 static TRAY_AVAILABLE: AtomicBool = AtomicBool::new(false);
 struct TrayUi { status: MenuItem<tauri::Wry>, reconnect: MenuItem<tauri::Wry>, pause: MenuItem<tauri::Wry>, resume: MenuItem<tauri::Wry> }
 
 pub(crate) fn is_tray_available() -> bool { TRAY_AVAILABLE.load(Ordering::Relaxed) }
 
-fn label(state: ConnectionState) -> &'static str {
+fn label(state: &str) -> &'static str {
     match state {
-        ConnectionState::Initializing => "正在初始化",
-        ConnectionState::NeedSetup => "需要设置凭据",
-        ConnectionState::CredentialError => "凭据存储异常",
-        ConnectionState::Checking => "正在检查",
-        ConnectionState::LoggingIn => "正在认证",
-        ConnectionState::Online => "校园网已连接",
-        ConnectionState::Offline => "等待自动重试",
-        ConnectionState::InvalidCredentials => "密码错误",
-        ConnectionState::Paused => "保活已暂停",
-        ConnectionState::Suspended => "休眠中",
+        "initializing" => "正在初始化",
+        "need-setup" => "需要设置凭据",
+        "credential-error" => "凭据存储异常",
+        "checking" => "正在检查",
+        "logging-in" => "正在认证",
+        "online" => "校园网已连接",
+        "offline" => "等待自动重试",
+        "invalid-credentials" => "密码错误",
+        "paused" => "保活已暂停",
+        "suspended" => "休眠中",
+        _ => "后台状态未知",
     }
 }
 // Tiny local status icon: color plus distinct geometry; no external assets.
-fn icon(state: ConnectionState) -> Image<'static> {
+fn icon(state: &str) -> Image<'static> {
     let (color, symbol) = match state {
-        ConnectionState::Online => ([22, 163, 74], 0),
-        ConnectionState::Offline => ([217, 119, 6], 1),
-        ConnectionState::CredentialError | ConnectionState::InvalidCredentials => ([220, 38, 38], 1),
-        ConnectionState::Checking | ConnectionState::LoggingIn => ([37, 99, 235], 2),
+        "online" => ([22, 163, 74], 0),
+        "offline" => ([217, 119, 6], 1),
+        "credential-error" | "invalid-credentials" => ([220, 38, 38], 1),
+        "checking" | "logging-in" => ([37, 99, 235], 2),
         _ => ([100, 116, 139], 2),
     };
     let mut rgba = vec![0; 24 * 24 * 4];
@@ -71,20 +72,27 @@ pub(crate) fn create_tray(app: &AppHandle) -> tauri::Result<()> {
     let resume = MenuItem::with_id(app, "resume", "恢复保活", false, None::<&str>)?;
     let menu = Menu::with_items(app, &[&status, &show_item, &reconnect, &pause, &resume, &settings, &quit])?;
     let tray = TrayIconBuilder::with_id("main-tray")
-        .icon(icon(ConnectionState::Initializing))
+        .icon(icon("initializing"))
         .tooltip(crate::APP_DISPLAY_NAME)
         .menu(&menu)
         .show_menu_on_left_click(true)
         .on_menu_event(|app, event| match event.id.as_ref() {
             "show" => show(app),
             "settings" => { show(app); let _ = app.emit("open-settings", ()); }
-            "reconnect" => if let Some(scheduler) = app.try_state::<Scheduler>() {
-                let _ = scheduler.send(Event::Reconnect);
+            "reconnect" | "pause" | "resume" => {
+                let command = event.id.as_ref().to_string();
+                tauri::async_runtime::spawn(async move {
+                    if crate::state::request(json!({"command":command})).await.is_err() {
+                        crate::log("后台命令未完成");
+                    }
+                });
             },
-            "pause" | "resume" => if let Some(scheduler) = app.try_state::<Scheduler>() {
-                let _ = scheduler.send(Event::SetPaused(event.id.as_ref() == "pause", None));
+            "quit" => {
+                let app = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    if crate::state::quit(app.clone()).await.is_err() { show(&app); }
+                });
             },
-            "quit" => app.exit(0),
             _ => {}
         })
         .on_tray_icon_event(|tray, event| {
@@ -104,14 +112,16 @@ pub(crate) fn create_tray(app: &AppHandle) -> tauri::Result<()> {
     }
     Ok(())
 }
-pub(crate) fn update(app: &AppHandle, status: &Status) {
-    let state = status.state;
+pub(crate) fn update(app: &AppHandle, status: &Value) {
+    let state = status["state"].as_str().unwrap_or("initializing");
+    let paused = status["paused"].as_bool().unwrap_or(false);
+    let sleeping = status["sleeping"].as_bool().unwrap_or(false);
     if !is_tray_available() { return; }
     if let Some(ui) = app.try_state::<TrayUi>() {
         let _ = ui.status.set_text(label(state));
-        let _ = ui.reconnect.set_enabled(!status.paused && !status.sleeping && !matches!(state, ConnectionState::Initializing | ConnectionState::NeedSetup | ConnectionState::CredentialError | ConnectionState::LoggingIn));
-        let _ = ui.pause.set_enabled(!status.paused);
-        let _ = ui.resume.set_enabled(status.paused);
+        let _ = ui.reconnect.set_enabled(!paused && !sleeping && !matches!(state, "initializing" | "need-setup" | "credential-error" | "logging-in"));
+        let _ = ui.pause.set_enabled(!paused);
+        let _ = ui.resume.set_enabled(paused);
     }
     if let Some(tray) = app.tray_by_id("main-tray") {
         let _ = tray.set_icon(Some(icon(state)));

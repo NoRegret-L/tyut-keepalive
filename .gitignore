@@ -25,3 +25,7 @@ node_modules/
 # Generated isolated test frontend and installer collection.
 /dist-test/
 /test-artifacts/
+
+/src-tauri/binaries/
+/src-tauri/tauri.signed.generated.json
+/cli-output/

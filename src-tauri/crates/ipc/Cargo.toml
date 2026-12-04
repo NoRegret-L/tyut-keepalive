@@ -1,0 +1,26 @@
+[package]
+name = "tyut-keepalive-ipc"
+version = "0.8.0"
+edition = "2021"
+license = "MPL-2.0"
+publish = false
+
+[features]
+test-build = []
+server = ["dep:rcgen"]
+
+[dependencies]
+anyhow = "1"
+dirs = "6"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ring = "0.17"
+rustls = { version = "0.23", default-features = false, features = ["std", "ring"] }
+rcgen = { version = "0.14.10", default-features = false, features = ["ring"], optional = true }
+tempfile = "3"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Cryptography"] }

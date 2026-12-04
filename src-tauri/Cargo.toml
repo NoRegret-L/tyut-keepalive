@@ -1,12 +1,12 @@
 [package]
 name = "tyut-keepalive"
-version = "0.7.0"
+version = "0.8.0"
 edition = "2021"
 license = "MPL-2.0"
 description = "TYUT campus network auto-login (Tauri desktop)"
 
 [workspace]
-members = ["crates/core", "crates/cli"]
+members = ["crates/core", "crates/cli", "crates/ipc"]
 exclude = ["vendor/glib-0.18.5", "vendor/tauri-plugin-power-monitor"]
 default-members = ["."]
 resolver = "2"
@@ -17,28 +17,22 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 
 [features]
 # Explicitly opt in; no dependency changes and no effect on official builds.
-test-build = ["tyut-keepalive-core/test-build"]
+test-build = ["tyut-keepalive-ipc/test-build"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tyut-keepalive-core = { path = "crates/core" }
+tyut-keepalive-ipc = { path = "crates/ipc" }
 tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-autostart = "2"
 tauri-plugin-single-instance = "2"
 tauri-plugin-notification = "2"
 tauri-plugin-updater = "2.14.1"
-netwatcher = "0.8"
 tauri-plugin-power-monitor = "0.1"
 anyhow = "1"
 base64 = "0.22"
-jiff = "0.2"
-netdev = { version = "0.47", default-features = false }
-rand = "0.9"
-regex = "1"
 reqwest = { version = "0.13", default-features = false, features = ["blocking", "cookies", "query", "rustls"] }
-keyring = { version = "3.6.3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 

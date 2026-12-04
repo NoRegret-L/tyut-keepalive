@@ -46,10 +46,10 @@ def configure(version, config, original_manifest, original_lock):
     root = Path("src-tauri")
     config["version"] = version
     write_json(root / "tauri.conf.json", config)
-    manifest, n = re.subn(r'(?m)^version = "0\.7\.0"$', f'version = "{version}"',
+    manifest, n = re.subn(r'(?m)^version = "0\.8\.0"$', f'version = "{version}"',
                           original_manifest, count=1)
     require(n == 1, "unexpected app manifest version")
-    lock, n = re.subn(r'(?m)(^name = "tyut-keepalive"\nversion = ")0\.7\.0(")',
+    lock, n = re.subn(r'(?m)(^name = "tyut-keepalive"\nversion = ")0\.8\.0(")',
                       lambda m: m[1] + version + m[2], original_lock)
     require(n == 1, "unexpected root lock entry")
     (root / "Cargo.toml").write_text(manifest, encoding="utf-8")

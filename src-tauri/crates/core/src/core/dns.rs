@@ -4,7 +4,7 @@ use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashSet,
-    fs::{self, OpenOptions},
+    fs,
     io::Write,
     net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket},
     path::Path,
@@ -80,22 +80,17 @@ pub fn save_servers(path: &Path, servers: &[IpAddr]) -> Result<()> {
     let raw = serde_json::to_vec_pretty(&StoredDnsSettings {
         servers: servers.to_vec(),
     })?;
-    let temporary = path.with_file_name(format!("settings-{}.tmp", rand::random::<u64>()));
-    let mut file = OpenOptions::new()
-        .create_new(true)
-        .write(true)
-        .open(&temporary)?;
+    // Persist atomically over the old file; on failure the old settings survive.
+    let mut file = tempfile::NamedTempFile::new_in(parent)?;
     file.write_all(&raw)?;
-    file.sync_all()?;
-    drop(file);
-    // Windows rename does not replace an existing destination.
-    #[cfg(windows)]
-    if path.exists() {
-        fs::remove_file(path)?;
-    }
-    fs::rename(&temporary, path)?;
+    file.as_file().sync_all()?;
+    file.persist(path).map_err(|e| e.error)?;
     #[cfg(unix)]
-    fs::File::open(parent)?.sync_all()?;
+    if fs::File::open(parent).and_then(|dir| dir.sync_all()).is_err() {
+        // Rename has committed. Keep active and persisted state consistent;
+        // warn that directory-entry durability could not be confirmed.
+        log("DNS 配置目录同步失败，重启后的持久性未确认");
+    }
     Ok(())
 }
 

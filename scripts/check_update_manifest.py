@@ -16,12 +16,16 @@ def check(data, tag, assets=None):
     require(data.get("version", "").removeprefix("v") == version, "manifest version differs from tag")
     platforms = data["platforms"]
     asset_sizes = {a["name"]: a["size"] for a in assets} if assets is not None else None
-    for target, bundle, extensions in [
+    targets = [
         ("windows-x86_64", "msi", (".msi", ".msi.zip")),
         ("darwin-aarch64", "app", (".app.tar.gz",)),
         ("darwin-x86_64", "app", (".app.tar.gz",)),
         ("linux-x86_64", "appimage", (".appimage", ".appimage.tar.gz")),
-    ]:
+    ]
+    if tuple(map(int, version.split("."))) >= (0, 8, 0):
+        targets = targets[:-1]
+        require(not any(k.startswith("linux-") for k in platforms), "Linux GUI updater is discontinued")
+    for target, bundle, extensions in targets:
         candidates = [platforms[k] for k in (target, target + "-" + bundle) if k in platforms]
         require(bool(candidates), "missing " + target)
         for item in candidates:
@@ -36,7 +40,7 @@ def check(data, tag, assets=None):
             signature = base64.b64decode(item["signature"], validate=True).decode("utf-8")
             comments = [line for line in signature.splitlines() if line.startswith("trusted comment:")]
             require(len(comments) == 1 and ("version:" + version) in comments[0].split("\t"), "missing matching signed version")
-    print("Updater manifest covers Windows, Linux and both macOS architectures and declares matching signed versions")
+    print("Updater manifest covers required GUI platforms and declares matching signed versions")
 
 if __name__ == "__main__":
     assets = json.loads(Path(sys.argv[3]).read_text(encoding="utf-8")) if len(sys.argv) > 3 else None

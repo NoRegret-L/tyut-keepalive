@@ -43,10 +43,7 @@ fn policy(config: &serde_json::Value) -> bool {
         && config.get("dangerousInsecureTransportProtocol").and_then(|v| v.as_bool()) == Some(false)
 }
 fn enabled(app: &AppHandle) -> bool {
-    // This release channel serves Linux AppImage updates only. Do not replace
-    // a package-manager-managed DEB executable with a different bundle type.
-    #[cfg(target_os = "linux")]
-    if app.env().appimage.is_none() { return false; }
+    if cfg!(target_os = "linux") { return false; }
     !crate::TEST_BUILD && app.config().identifier == crate::APP_IDENTIFIER
         && app.config().plugins.0.get("updater").is_some_and(policy)
 }
@@ -88,8 +85,18 @@ pub(crate) async fn install_update(app: AppHandle, state: State<'_, UpdateState>
     }
     // Official updater verifies the package signature AND its signed version
     // before installation. Do not pass unverified bytes to install().
-    update.download_and_install(|_, _| {}, || {}).await
-        .map_err(|_| "更新失败：下载、签名验证或安装未完成，请重新检查更新".to_string())?;
+    let bytes = update.download(|_, _| {}, || {}).await
+        .map_err(|_| "更新下载或签名验证失败".to_string())?;
+    // Stop the shared CLI only after the signed payload has been downloaded.
+    // Never attempt to replace a running Windows sidecar.
+    crate::state::request(serde_json::json!({"command":"shutdown"})).await?;
+    if let Err(_error) = update.install(&bytes) {
+        // A failed installer must not silently leave keepalive stopped.
+        let _ = tauri::async_runtime::spawn_blocking(|| {
+            tyut_keepalive_ipc::bundled_cli().and_then(|path| tyut_keepalive_ipc::ensure_running(&path))
+        }).await;
+        return Err("更新安装未完成，请重新检查更新".into());
+    }
     // Windows' installer manages process exit/restart. On Unix restart only
     // after a successful verified installation.
     #[cfg(not(target_os = "windows"))]

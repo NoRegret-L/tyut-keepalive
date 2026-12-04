@@ -16,7 +16,7 @@ jobs:
   # Static checks require neither Rust nor native WebView libraries. Run them
   # immediately on Linux; retain the same cross-OS checks on Windows/macOS.
   fast:
-    if: inputs.development_fast && startsWith(inputs.os, 'ubuntu-')
+    if: startsWith(inputs.os, 'ubuntu-')
     runs-on: ${{ inputs.os }}
     steps:
       - uses: actions/checkout@v4
@@ -38,15 +38,10 @@ jobs:
           python scripts/check_glib_backport.py
           python scripts/test_release_checks.py
   unit:
+    if: ${{ !startsWith(inputs.os, 'ubuntu-') }}
     runs-on: ${{ inputs.os }}
     steps:
       - uses: actions/checkout@v4
-      - name: Install Linux dependencies
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file \
-            libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -99,16 +94,10 @@ jobs:
           path: src-tauri/Cargo.lock
           if-no-files-found: error
   release_checks:
-    if: ${{ !inputs.development_fast || !startsWith(inputs.os, 'macos-') }}
+    if: ${{ !startsWith(inputs.os, 'ubuntu-') && (!inputs.development_fast || !startsWith(inputs.os, 'macos-')) }}
     runs-on: ${{ inputs.os }}
     steps:
       - uses: actions/checkout@v4
-      - name: Install Linux dependencies
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file \
-            libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -121,9 +110,6 @@ jobs:
           workspaces: src-tauri
           shared-key: platform-release
           cache-bin: false
-      - name: GLib optimized iterator regression
-        if: runner.os == 'Linux'
-        run: cargo test --manifest-path src-tauri/Cargo.toml --release --locked --test glib_variant_str_iter
       - name: Link macOS release binary (detect missing native symbols)
         if: runner.os == 'macOS'
         run: cargo build --manifest-path src-tauri/Cargo.toml --release --locked --bin tyut-keepalive
@@ -177,6 +163,13 @@ jobs:
           PLATFORM: ${{ inputs.os }}
         run: |
           set -euo pipefail
+          if [[ "$PLATFORM" == ubuntu-* ]]; then
+            test "$UNIT" = skipped
+            test "$RELEASE" = skipped
+            test "$FAST" = success
+            test "$AUDIT" = success
+            exit 0
+          fi
           test "$UNIT" = success
           if [[ "$DEVELOPMENT_FAST" == true && "$PLATFORM" == macos-* ]]; then
             test "$RELEASE" = skipped

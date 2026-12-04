@@ -1,6 +1,6 @@
 [package]
 name = "tyut-keepalive-core"
-version = "0.7.0"
+version = "0.8.0"
 edition = "2021"
 license = "MPL-2.0"
 publish = false
@@ -10,6 +10,7 @@ description = "Shared Rust campus authentication and credential core"
 test-build = []
 
 [dependencies]
+tempfile = "3"
 netwatcher = "0.8"
 anyhow = "1"
 base64 = "0.22"
