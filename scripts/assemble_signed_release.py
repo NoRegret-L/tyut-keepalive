@@ -2,6 +2,8 @@
 """One writer for Tauri static updater metadata; use upstream minisign for cryptography."""
 import base64
 import json
+import re
+import unicodedata
 from pathlib import Path
 import subprocess
 import sys
@@ -9,9 +11,23 @@ import tempfile
 from urllib.parse import quote
 from check_update_manifest import check, require
 
+def normalize_asset_names(folder):
+    """Match GitHub's release-asset filename sanitization before manifest creation."""
+    for path in list(folder.iterdir()):
+        require(path.is_file() and not path.is_symlink() and path.stat().st_size > 0, "invalid asset")
+        ascii_name = unicodedata.normalize("NFKD", path.name).encode("ascii", "ignore").decode("ascii")
+        name = re.sub(r"[^a-z0-9\-_+@]+", ".", ascii_name, flags=re.IGNORECASE)
+        name = re.sub(r"\.{2,}", ".", name).strip(".")
+        require(bool(name), "asset name becomes empty after GitHub normalization")
+        target = folder / name
+        if target != path:
+            require(not target.exists(), "asset name collision after GitHub normalization: " + name)
+            path.rename(target)
+
 def main(folder, tag):
     cfg = json.loads(Path("src-tauri/tauri.conf.json").read_text(encoding="utf-8"))
     require(tag == "v" + cfg["version"], "tag differs from application version")
+    normalize_asset_names(folder)
     files = {p.name: p for p in folder.iterdir()}
     require(all(p.is_file() and not p.is_symlink() and p.stat().st_size > 0 for p in files.values()), "invalid asset")
     platforms = {}

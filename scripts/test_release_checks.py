@@ -2,8 +2,32 @@
 
 import base64
 import copy
+import tempfile
 import unittest
+from pathlib import Path
+from assemble_signed_release import normalize_asset_names
 from check_update_manifest import check
+
+class AssetNameNormalizationTests(unittest.TestCase):
+    def test_matches_github_release_asset_sanitization(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            (folder / "TYUT Keepalive_0.8.0_x64_en-US.msi").write_bytes(b"msi")
+            (folder / "TYUT Keepalive_0.8.0_x64_en-US.msi.sig").write_bytes(b"signature")
+            normalize_asset_names(folder)
+            self.assertEqual(
+                {p.name for p in folder.iterdir()},
+                {"TYUT.Keepalive_0.8.0_x64_en-US.msi", "TYUT.Keepalive_0.8.0_x64_en-US.msi.sig"},
+            )
+
+    def test_sanitized_name_collision_fails_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            (folder / "foo bar.zip").write_bytes(b"first")
+            (folder / "foo.bar.zip").write_bytes(b"second")
+            with self.assertRaises(SystemExit):
+                normalize_asset_names(folder)
+
 
 class ManifestTests(unittest.TestCase):
     def setUp(self):

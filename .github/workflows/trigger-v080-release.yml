@@ -22,7 +22,7 @@ jobs:
       GH_REPO: NoRegret-L/tyut-keepalive
       RELEASE_TAG: v0.8.0
       SOURCE_SHA: ${{ github.sha }}
-      EXPECTED_PREVIOUS_SHA: ebcdde03ce04645a53a9e31c2010ef8e7d502118
+      EXPECTED_PREVIOUS_SHA: 4a13c74b6f759ea876b7e5b3d090ab0f7f7679da
     steps:
       - uses: actions/checkout@v4
         with:

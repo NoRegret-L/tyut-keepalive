@@ -349,18 +349,33 @@ jobs:
           name: signed-release-candidate-${{ github.sha }}
           path: release-output/
           if-no-files-found: error
-      - name: Create verified draft (never auto-publish)
+      - name: Create or refresh verified draft (never auto-publish)
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          EXPECTED_PREVIOUS_SOURCE_SHA: 4a13c74b6f759ea876b7e5b3d090ab0f7f7679da
         shell: bash
         run: |
           set -euo pipefail
           test "$GH_REPO" = NoRegret-L/tyut-keepalive
           test "$(gh api "repos/$GH_REPO/commits/$RELEASE_TAG" --jq .sha)" = "$SOURCE_SHA"
-          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then exit 1; fi
-          gh release create "$RELEASE_TAG" release-output/* --verify-tag --draft --latest=false --title "TYUT Keepalive $RELEASE_TAG" --notes "CLI-first signed candidate: Windows/macOS GUI + CLI; Linux CLI only. Requires native acceptance before publishing. Source: $SOURCE_SHA"
+          notes="CLI-first signed release: Windows/macOS GUI + CLI; Linux CLI only. Built and signature-verified by GitHub Actions. Physical-device installation smoke tests are not included in this automated build. Source: $SOURCE_SHA"
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            test "$RELEASE_TAG" = "v0.8.0"
+            test "$(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft)" = true
+            body="$(gh release view "$RELEASE_TAG" --json body --jq .body)"
+            if [[ "$body" != *"Source: $EXPECTED_PREVIOUS_SOURCE_SHA"* && "$body" != *"Source: $SOURCE_SHA"* ]]; then
+              echo "Refusing to overwrite a draft from an unexpected source commit"
+              exit 1
+            fi
+            gh release upload "$RELEASE_TAG" release-output/* --clobber
+            gh release edit "$RELEASE_TAG" --title "TYUT Keepalive $RELEASE_TAG" --notes "$notes"
+          else
+            gh release create "$RELEASE_TAG" release-output/* --verify-tag --draft --latest=false --title "TYUT Keepalive $RELEASE_TAG" --notes "$notes"
+          fi
           test "$(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft)" = true
+          body="$(gh release view "$RELEASE_TAG" --json body --jq .body)"
+          grep -F "Source: $SOURCE_SHA" <<< "$body" >/dev/null
           mkdir "$RUNNER_TEMP/remote-draft"
           gh release download "$RELEASE_TAG" --dir "$RUNNER_TEMP/remote-draft"
           diff -qr release-output "$RUNNER_TEMP/remote-draft"
