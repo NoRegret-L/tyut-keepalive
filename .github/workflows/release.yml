@@ -268,7 +268,7 @@ jobs:
     steps:
       - run: |
           apt-get update
-          apt-get install -y ca-certificates curl git build-essential pkg-config cmake libdbus-1-dev python3 binutils dpkg-dev
+          apt-get install -y ca-certificates curl git build-essential pkg-config cmake libdbus-1-dev liblzma-dev python3 binutils dpkg-dev
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
