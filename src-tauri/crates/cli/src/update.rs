@@ -48,7 +48,7 @@ fn expected_archive_name(version: &Version, platform: &str, actual: &str) -> Res
     let candidates = suffixes.iter()
         .map(|suffix| format!("TYUT-Keepalive-CLI-v{version}-{suffix}"))
         .collect::<Vec<_>>();
-    ensure!(candidates.iter().any(|candidate| candidate == actual), "归档平台或版本不匹配");
+    ensure!(candidates.iter().any(|candidate| candidate.as_str() == actual), "归档平台或版本不匹配");
     Ok(actual.to_owned())
 }
 
