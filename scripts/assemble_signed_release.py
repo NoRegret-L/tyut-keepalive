@@ -16,8 +16,8 @@ def normalize_asset_names(folder):
     for path in list(folder.iterdir()):
         require(path.is_file() and not path.is_symlink() and path.stat().st_size > 0, "invalid asset")
         ascii_name = unicodedata.normalize("NFKD", path.name).encode("ascii", "ignore").decode("ascii")
-        name = re.sub(r"[^a-z0-9\\-_+@]+", ".", ascii_name, flags=re.IGNORECASE)
-        name = re.sub(r"\\.{2,}", ".", name).strip(".")
+        name = re.sub(r"[^a-z0-9\-_+@]+", ".", ascii_name, flags=re.IGNORECASE)
+        name = re.sub(r"\.{2,}", ".", name).strip(".")
         require(bool(name), "asset name becomes empty after GitHub normalization")
         target = folder / name
         if target != path:
