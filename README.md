@@ -32,9 +32,17 @@ tyut-keepalive-cli start
 tyut-keepalive-cli status --json
 ```
 
+从已安装的旧版升级时，可先验证新 DEB 的签名，再安装：
+
+```sh
+tyut-keepalive-cli verify-update ./TYUT-Keepalive-CLI-v<新版本>-linux-x64.deb ./TYUT-Keepalive-CLI-v<新版本>-linux-x64.deb.sig
+sudo apt install ./TYUT-Keepalive-CLI-v<新版本>-linux-x64.deb
+```
+
 由于不配置 TYUT APT 软件源，`sudo apt upgrade` 不会自动发现本项目的新版本。
 升级时下载新的 DEB，再执行 `sudo apt install ./新版本.deb`。卸载使用
 `sudo apt remove tyut-keepalive-cli`；用户目录中的账号配置和日志不会由包管理器删除。
+完整分发与签名策略见 [Linux 本地 DEB 方案](docs/linux-local-deb-distribution.md)。
 
 Linux DEB 首批支持 amd64，CI 以 Ubuntu 20.04 / GLIBC 2.31 为兼容性基线。
 当前已发布的 v0.8.0 仍提供 CLI tar.gz；DEB 从下一次正式发布起提供。
