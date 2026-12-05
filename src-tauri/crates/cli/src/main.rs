@@ -286,8 +286,12 @@ fn main_result() -> Result<()> {
             )?;
         }
         #[cfg(windows)]
-        ["scoop-cleanup", parent_pid, legacy_exe] => {
-            scoop::cleanup(parent_pid.parse()?, Path::new(legacy_exe))?;
+        ["scoop-cleanup", parent_pid, legacy_exe, autostart] => {
+            scoop::cleanup(
+                parent_pid.parse()?,
+                Path::new(legacy_exe),
+                autostart.parse()?,
+            )?;
         }
         ["run"] => daemon(dir, true)?,
         ["serve"] => serve(dir)?,

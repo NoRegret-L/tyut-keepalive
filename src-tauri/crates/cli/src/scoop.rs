@@ -2,7 +2,7 @@
 //! Windows-only Scoop handoff. This runs in the Rust CLI sidecar so the GUI
 //! can exit before Scoop switches the versioned application directory.
 use crate::update;
-use anyhow::{anyhow, bail, ensure, Context, Result};
+use anyhow::{bail, ensure, Context, Result};
 use serde_json::Value;
 use std::{
     env, fs,
@@ -27,18 +27,14 @@ fn scoop_root(legacy_exe: &Path) -> Result<PathBuf> {
     if let Some(root) = env::var_os("SCOOP") {
         return Ok(PathBuf::from(root));
     }
-    if let Some(root) = env::var_os("USERPROFILE") {
-        return Ok(PathBuf::from(root).join("scoop"));
-    }
-    if let Some(parent) = legacy_exe.parent() {
-        if let (Some(app), Some(apps), Some(root)) =
-            (parent.parent(), parent.parent().and_then(Path::parent), parent.parent().and_then(Path::parent).and_then(Path::parent))
-        {
-            if app.file_name().is_some_and(|name| name == APP)
-                && apps.file_name().is_some_and(|name| name == "apps")
-            {
-                return Ok(root.to_path_buf());
-            }
+    if let Some(root) = legacy_exe
+        .parent()
+        .and_then(Path::parent)
+        .and_then(Path::parent)
+        .and_then(Path::parent)
+    {
+        if root.join("apps").join(APP).is_dir() {
+            return Ok(root.to_path_buf());
         }
     }
     if let Some(path) = env::var_os("PATH") {
@@ -49,6 +45,9 @@ fn scoop_root(legacy_exe: &Path) -> Result<PathBuf> {
                 }
             }
         }
+    }
+    if let Some(root) = env::var_os("USERPROFILE") {
+        return Ok(PathBuf::from(root).join("scoop"));
     }
     bail!("无法确定 Scoop 安装目录")
 }
@@ -110,6 +109,19 @@ fn run_scoop(root: &Path, args: &[String]) -> Result<()> {
         log(&String::from_utf8_lossy(&output.stdout));
     }
     Ok(())
+}
+
+fn path_is_within(path: &Path, root: &Path) -> bool {
+    let normalize = |value: &Path| {
+        value
+            .to_string_lossy()
+            .replace('/', "\\")
+            .trim_end_matches('\\')
+            .to_lowercase()
+    };
+    let path = normalize(path);
+    let root = normalize(root);
+    path == root || path.starts_with(&(root + "\\"))
 }
 
 fn app_root(root: &Path) -> PathBuf {
@@ -186,7 +198,8 @@ fn current_version(root: &Path) -> Option<String> {
 fn verify_installed(root: &Path, expected: &Value, version: &str) -> Result<()> {
     let installed = installed_manifest(root).context("Scoop 未保存已安装应用清单")?;
     ensure!(
-        installed["version"].as_str() == Some(version)
+        is_managed_by_us(root)
+            && installed["version"].as_str() == Some(version)
             && installed["url"] == expected["url"]
             && installed["hash"] == expected["hash"],
         "Scoop 安装结果与已验证的官方清单不一致"
@@ -279,14 +292,14 @@ $roots = @(
   'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*',
   'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*'
 )
-$matches = @(Get-ItemProperty -Path $roots -ErrorAction SilentlyContinue | Where-Object {
+$found = @(Get-ItemProperty -Path $roots -ErrorAction SilentlyContinue | Where-Object {
   $_.DisplayName -eq 'TYUT Keepalive' -and
   $_.WindowsInstaller -eq 1 -and
   $_.InstallLocation -and
   [System.IO.Path]::GetFullPath($_.InstallLocation).TrimEnd([char]92) -ieq $expected
 })
-if ($matches.Count -ne 1) { exit 2 }
-$matches[0].PSChildName
+if ($found.Count -ne 1) { exit 2 }
+$found[0].PSChildName
 "#;
     let output = Command::new("powershell.exe")
         .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", SCRIPT])
@@ -300,26 +313,34 @@ $matches[0].PSChildName
     Ok(is_msi_guid(&code).then_some(code))
 }
 
-fn schedule_legacy_msi_cleanup(root: &Path, helper_pid: u32, legacy_exe: &Path) {
-    let Some(directory) = legacy_exe.parent() else {
-        return;
-    };
+fn schedule_legacy_msi_cleanup(
+    root: &Path,
+    helper_pid: u32,
+    legacy_exe: &Path,
+    autostart: bool,
+) -> bool {
     let current = app_root(root).join("current");
     let cli = current.join("tyut-keepalive-cli.exe");
     if !cli.is_file() {
-        return;
+        return false;
     }
     let pid = helper_pid.to_string();
     let legacy = legacy_exe.to_string_lossy().into_owned();
+    let autostart_arg = if autostart { "true" } else { "false" };
     let mut command = Command::new(cli);
-    command.args(["scoop-cleanup", &pid, &legacy]);
+    command.args(["scoop-cleanup", &pid, &legacy, autostart_arg]);
     command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     use std::os::windows::process::CommandExt;
     command.creation_flags(0x00000008 | 0x00000200 | 0x08000000);
-    if let Err(error) = command.spawn() {
-        log(&format!("无法安排旧 MSI 清理：{error}"));
-    } else {
-        log(&format!("已安排迁移后的旧 MSI 清理：{}", directory.display()));
+    match command.spawn() {
+        Ok(_) => {
+            log("已安排旧 MSI 清理及开机自启迁移");
+            true
+        }
+        Err(error) => {
+            log(&format!("无法安排旧 MSI 清理：{error}"));
+            false
+        }
     }
 }
 
@@ -362,15 +383,16 @@ fn update_after_parent_exit(
     let current = app_directory.join("current");
     let cli = current.join("tyut-keepalive-cli.exe");
     let gui = current.join("tyut-keepalive.exe");
-    if autostart {
-        if let Err(error) = run_cli(&cli, &["autostart", "enable"]) {
-            rollback(&root, previous_version.as_deref());
-            return Err(error);
-        }
-    }
+    let migration = !path_is_within(&legacy_exe, &app_directory);
 
     log("启动 Scoop 管理的新 GUI");
-    let mut gui_process = Command::new(&gui).spawn().context("无法启动 Scoop 版本 GUI")?;
+    let mut gui_process = match Command::new(&gui).spawn() {
+        Ok(process) => process,
+        Err(error) => {
+            rollback(&root, previous_version.as_deref());
+            return Err(error).context("无法启动 Scoop 版本 GUI");
+        }
+    };
     if let Err(error) = wait_for_backend(&mut gui_process, expected_version) {
         let _ = gui_process.kill();
         rollback(&root, previous_version.as_deref());
@@ -378,8 +400,28 @@ fn update_after_parent_exit(
         return Err(error);
     }
 
-    if !legacy_exe.starts_with(&app_directory) {
-        schedule_legacy_msi_cleanup(&root, std::process::id(), &legacy_exe);
+    if migration {
+        if !schedule_legacy_msi_cleanup(&root, std::process::id(), &legacy_exe, autostart) {
+            let result = if autostart {
+                run_cli(&cli, &["autostart", "enable"])
+            } else {
+                run_cli(&cli, &["autostart", "disable"])
+            };
+            if let Err(error) = result {
+                log(&format!("迁移成功，但开机自启状态未能更新：{error:#}"));
+            }
+        }
+    } else {
+        let result = if autostart {
+            run_cli(&cli, &["autostart", "enable"])
+        } else {
+            run_cli(&cli, &["autostart", "disable"])
+        };
+        if let Err(error) = result {
+            rollback(&root, previous_version.as_deref());
+            restart_legacy(&legacy_exe, autostart);
+            return Err(error);
+        }
     }
     let _ = fs::remove_dir_all(staging);
     log("Scoop 更新及后台健康检查通过");
@@ -409,31 +451,44 @@ pub fn update(
     }
 }
 
-pub fn cleanup(parent_pid: u32, legacy_exe: &Path) -> Result<()> {
+pub fn cleanup(parent_pid: u32, legacy_exe: &Path, autostart: bool) -> Result<()> {
     wait_for_parent(parent_pid)?;
-    let Some(directory) = legacy_exe.parent() else {
-        return Ok(());
-    };
-    let Some(product_code) = find_msi_product_code(directory)? else {
-        log("未找到与旧应用目录精确匹配的 MSI 记录，保留旧安装");
-        return Ok(());
-    };
-    log("新 GUI 与后台服务已验证，开始卸载旧 MSI");
-    let output = Command::new("msiexec.exe")
-        .args(["/x", &product_code, "/qn", "/norestart"])
-        .output()
-        .context("无法启动旧 MSI 卸载程序")?;
-    if !matches!(output.status.code(), Some(0 | 3010)) {
-        log(&format!(
-            "旧 MSI 未能自动卸载（代码 {:?}）；Scoop 版本已正常运行，可手动卸载旧版",
-            output.status.code()
-        ));
-        return Ok(());
+    let root = scoop_root(legacy_exe).ok();
+    if let Some(directory) = legacy_exe.parent() {
+        match find_msi_product_code(directory) {
+            Ok(Some(product_code)) => {
+                log("新 GUI 与后台服务已验证，开始卸载旧 MSI");
+                let output = Command::new("msiexec.exe")
+                    .args(["/x", &product_code, "/qn", "/norestart"])
+                    .output()
+                    .context("无法启动旧 MSI 卸载程序")?;
+                if matches!(output.status.code(), Some(0 | 3010)) {
+                    if let Some(root) = root.as_deref() {
+                        let _ = run_scoop(root, &["reset".into(), APP.into()]);
+                    }
+                    log("旧 MSI 已卸载");
+                } else {
+                    log(&format!(
+                        "旧 MSI 未能自动卸载（代码 {:?}）；Scoop 版本已正常运行，可手动卸载旧版",
+                        output.status.code()
+                    ));
+                }
+            }
+            Ok(None) => log("未找到与旧应用目录精确匹配的 MSI 记录，保留旧安装"),
+            Err(error) => log(&format!("无法检查旧 MSI，保留旧安装：{error:#}")),
+        }
     }
-    if let Ok(root) = scoop_root(legacy_exe) {
-        let _ = run_scoop(&root, &["reset".into(), APP.into()]);
+    if let Some(root) = root {
+        let cli = app_root(&root).join("current").join("tyut-keepalive-cli.exe");
+        let result = if autostart {
+            run_cli(&cli, &["autostart", "enable"])
+        } else {
+            run_cli(&cli, &["autostart", "disable"])
+        };
+        if let Err(error) = result {
+            log(&format!("无法恢复开机自启状态：{error:#}"));
+        }
     }
-    log("旧 MSI 已卸载");
     Ok(())
 }
 

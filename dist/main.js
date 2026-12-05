@@ -453,14 +453,17 @@ $("installUpdate").addEventListener("click", async () => {
   if (!ready || busy || updateBusy || !pendingUpdate) return;
   const version = pendingUpdate.version;
   const migration = Boolean(pendingUpdate.migrationRequired);
+  const scoop = pendingUpdate.method === "scoop";
   const prompt = migration
     ? "将自动安装 Scoop 并迁移到 v" + version + "。旧版仅在新版启动和后台服务验证成功后才会清理；继续？"
-    : "将通过 Scoop 更新到 v" + version + "。更新期间应用会退出并自动重新启动；继续？";
+    : scoop
+      ? "将通过 Scoop 更新到 v" + version + "。更新期间应用会退出并自动重新启动；继续？"
+      : "将下载、验证签名并安装 v" + version + "。安装成功后应用会自动重新启动；继续？";
   if (!window.confirm(prompt)) return;
   updateBusy = true;
   pendingUpdate = null;
   updateControls();
-  $("updateStatus").textContent = migration ? "正在安装 Scoop 并迁移应用" : "正在通过 Scoop 更新应用";
+  $("updateStatus").textContent = migration ? "正在安装 Scoop 并迁移应用" : scoop ? "正在通过 Scoop 更新应用" : "正在下载、验证签名并安装";
   try {
     await invoke("install_update", { version });
     $("updateStatus").textContent = "更新辅助进程已启动，应用即将退出并自动重启";

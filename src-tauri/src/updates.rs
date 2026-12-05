@@ -52,6 +52,7 @@ pub(crate) struct UpdateInfo {
     version: String,
     notes: String,
     migration_required: bool,
+    method: &'static str,
 }
 
 fn policy(config: &serde_json::Value) -> bool {
@@ -158,20 +159,58 @@ async fn fetch_scoop_manifest() -> Result<(Vec<u8>, Value, String), String> {
 }
 
 #[cfg(windows)]
-fn scoop_managed() -> bool {
-    use std::{env, fs, path::PathBuf};
+fn path_is_within(path: &std::path::Path, root: &std::path::Path) -> bool {
+    let normalize = |value: &std::path::Path| {
+        value
+            .to_string_lossy()
+            .replace('/', "\\")
+            .trim_end_matches('\\')
+            .to_lowercase()
+    };
+    let path = normalize(path);
+    let root = normalize(root);
+    path == root || path.starts_with(&(root + "\\"))
+}
 
-    let Ok(executable) = env::current_exe() else {
+#[cfg(windows)]
+fn scoop_root(executable: &std::path::Path) -> Option<std::path::PathBuf> {
+    use std::{env, path::PathBuf};
+    if let Some(root) = env::var_os("SCOOP") {
+        return Some(PathBuf::from(root));
+    }
+    if let Some(root) = executable
+        .parent()
+        .and_then(std::path::Path::parent)
+        .and_then(std::path::Path::parent)
+        .and_then(std::path::Path::parent)
+    {
+        if root.join("apps").join("tyut-keepalive").is_dir() {
+            return Some(root.to_path_buf());
+        }
+    }
+    if let Some(path) = env::var_os("PATH") {
+        for directory in env::split_paths(&path) {
+            if directory.join("scoop.ps1").is_file() {
+                if let Some(root) = directory.parent() {
+                    return Some(root.to_path_buf());
+                }
+            }
+        }
+    }
+    env::var_os("USERPROFILE").map(|home| PathBuf::from(home).join("scoop"))
+}
+
+#[cfg(windows)]
+fn scoop_managed() -> bool {
+    use std::fs;
+    let Ok(executable) = std::env::current_exe() else {
         return false;
     };
-    let root = env::var_os("SCOOP")
-        .map(PathBuf::from)
-        .or_else(|| env::var_os("USERPROFILE").map(|home| PathBuf::from(home).join("scoop")));
-    let Some(root) = root else {
+    let Some(root) = scoop_root(&executable) else {
         return false;
     };
     let app_root = root.join("apps").join("tyut-keepalive");
-    if !executable.starts_with(&app_root) {
+    if !path_is_within(&executable, &app_root) {
         return false;
     }
     let Some(directory) = executable.parent() else {
@@ -226,6 +265,7 @@ pub(crate) async fn check_update(
             version,
             notes,
             migration_required,
+            method: "scoop",
         }));
     }
 
@@ -248,6 +288,7 @@ pub(crate) async fn check_update(
             version: update.version.clone(),
             notes: update.body.as_deref().unwrap_or("").chars().take(4000).collect(),
             migration_required: false,
+            method: "tauri",
         };
         *state
             .pending
@@ -340,23 +381,24 @@ pub(crate) async fn install_update(
             return Err(error);
         }
 
-        let autostart = crate::state::request(serde_json::json!({"command":"autostart-status"}))
-            .await
-            .ok()
-            .and_then(|value| value.as_bool())
-            .unwrap_or(false);
-        if let Err(error) = crate::state::request(serde_json::json!({"command":"shutdown"})).await {
-            let _ = fs::remove_dir_all(&staging);
-            return Err(error);
-        }
-
         let cli = tyut_keepalive_ipc::bundled_cli().map_err(|_| "缺少内置 Rust CLI".to_string())?;
         let legacy_executable =
             std::env::current_exe().map_err(|_| "无法定位当前应用".to_string())?;
         let parent_pid = std::process::id().to_string();
         let staging_arg = staging.to_string_lossy().into_owned();
         let legacy_arg = legacy_executable.to_string_lossy().into_owned();
-        let autostart_arg = if autostart { "true" } else { "false" };
+        let log_path = data_dir.join("scoop-update.log");
+        let log_file = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(log_path)
+            .map_err(|_| "无法创建更新日志".to_string())?;
+        let log_clone = log_file.try_clone().map_err(|_| "更新日志不可用".to_string())?;
+        let autostart = crate::state::request(serde_json::json!({"command":"autostart-status"}))
+            .await
+            .ok()
+            .and_then(|value| value.as_bool())
+            .unwrap_or(false);
         let mut command = Command::new(&cli);
         command.args([
             "scoop-update",
@@ -364,17 +406,15 @@ pub(crate) async fn install_update(
             &version,
             &staging_arg,
             &legacy_arg,
-            autostart_arg,
+            if autostart { "true" } else { "false" },
         ]);
         command.stdin(Stdio::null());
-        let log_path = data_dir.join("scoop-update.log");
-        let log_file = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(log_path)
-            .map_err(|_| "无法创建更新日志".to_string())?;
-        command.stdout(Stdio::from(log_file.try_clone().map_err(|_| "更新日志不可用".to_string())?));
+        command.stdout(Stdio::from(log_clone));
         command.stderr(Stdio::from(log_file));
+        if let Err(error) = crate::state::request(serde_json::json!({"command":"shutdown"})).await {
+            let _ = fs::remove_dir_all(&staging);
+            return Err(error);
+        }
         use std::os::windows::process::CommandExt;
         command.creation_flags(0x00000008 | 0x00000200 | 0x08000000);
         if let Err(error) = command.spawn() {
