@@ -60,11 +60,9 @@ function Write-FixtureManifest {
 
 function Invoke-ScoopCommand {
     param([Parameter(Mandatory = $true)][string[]]$ScoopArguments)
-    $global:LASTEXITCODE = 0
-    & $script:ScoopScript @ScoopArguments
-    $success = $?
+    & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $script:ScoopScript @ScoopArguments
     $exitCode = $LASTEXITCODE
-    if (-not $success -or $exitCode -ne 0) {
+    if ($exitCode -ne 0) {
         throw "Scoop command failed ($exitCode): scoop $($ScoopArguments -join ' ')"
     }
 }
