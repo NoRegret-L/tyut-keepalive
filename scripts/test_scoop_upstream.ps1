@@ -67,6 +67,14 @@ function Invoke-ScoopCommand {
     }
 }
 
+function Set-ScoopLastUpdateStale {
+    $configPath = Join-Path $env:XDG_CONFIG_HOME 'scoop\config.json'
+    $config = [System.IO.File]::ReadAllText($configPath) | ConvertFrom-Json
+    # Four hours exceeds Scoop upstream's three-hour Core update threshold.
+    $config | Add-Member -MemberType NoteProperty -Name 'last_update' -Value ([DateTime]::UtcNow.AddHours(-4).ToString('o')) -Force
+    Write-Utf8NoBom -Path $configPath -Content ($config | ConvertTo-Json -Depth 16)
+}
+
 function Invoke-IsolatedScoopAppUpdate {
     $configPath = Join-Path $env:XDG_CONFIG_HOME 'scoop\config.json'
     $configBackup = if (Test-Path -LiteralPath $configPath) {
@@ -74,8 +82,13 @@ function Invoke-IsolatedScoopAppUpdate {
     } else {
         $null
     }
+    $originalPath = $env:PATH
+    $env:PATH = (($originalPath -split ';' | Where-Object { $_ -notmatch '(?i)\\Git\\' }) -join ';')
 
     try {
+        if (Get-Command git -ErrorAction SilentlyContinue) {
+            throw 'Git is still available on PATH during the isolated app update test.'
+        }
         $config = if ($null -ne $configBackup) {
             [System.IO.File]::ReadAllText($configPath) | ConvertFrom-Json
         } else {
@@ -91,6 +104,7 @@ function Invoke-IsolatedScoopAppUpdate {
         } elseif (Test-Path -LiteralPath $configPath) {
             Remove-Item -LiteralPath $configPath -Force
         }
+        $env:PATH = $originalPath
     }
 
     if ($null -ne $configBackup) {
@@ -185,7 +199,8 @@ try {
     Write-FixtureManifest -ManifestPath $manifestPath -Version '2.0.0' -ArchivePath $archives.tyutV2 -Port $port
     Write-FixtureManifest -ManifestPath $otherManifestPath -Version '2.0.0' -ArchivePath $archives.otherV2 -Port $port
 
-    Write-Host 'Updating only tyut-keepalive from its recorded URL manifest...'
+    Write-Host 'Updating only tyut-keepalive from its recorded URL manifest, with Git unavailable...'
+    Set-ScoopLastUpdateStale
     Invoke-IsolatedScoopAppUpdate
     if ((Get-InstalledManifest -AppName 'tyut-keepalive').version -ne '2.0.0') {
         throw 'scoop update tyut-keepalive did not install version 2.0.0.'
@@ -218,6 +233,7 @@ try {
         throw 'scoop reset did not restore the previous version.'
     }
 
+    Set-ScoopLastUpdateStale
     Invoke-IsolatedScoopAppUpdate
     if ((Get-InstalledManifest -AppName 'tyut-keepalive').version -ne '3.0.0') {
         throw 'The restored stable manifest URL did not support the next Scoop update.'
