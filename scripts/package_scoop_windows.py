@@ -22,7 +22,7 @@ def package(directory: Path, output: Path) -> None:
     if not any(name.startswith("licenses/") for name in names):
         raise SystemExit("portable package has no license evidence")
     output.parent.mkdir(parents=True, exist_ok=True)
-    with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
+    with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=1) as archive:
         for path in files:
             archive.write(path, path.relative_to(app_dir).as_posix())
     with zipfile.ZipFile(output) as archive:

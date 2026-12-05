@@ -107,6 +107,13 @@ fn stable_version(value: &str) -> Option<(u64, u64, u64)> {
 
 #[cfg(windows)]
 fn validate_scoop_manifest(value: &Value) -> Result<String, String> {
+    let Some(object) = value.as_object() else {
+        return Err("Scoop 发布清单必须是 JSON 对象".into());
+    };
+    let allowed = ["version", "description", "homepage", "license", "url", "hash", "bin", "shortcuts", "notes"];
+    if !object.keys().all(|key| allowed.contains(&key.as_str())) {
+        return Err("Scoop 发布清单包含未审核字段".into());
+    }
     let version = value
         .get("version")
         .and_then(Value::as_str)
@@ -394,11 +401,19 @@ pub(crate) async fn install_update(
             .open(log_path)
             .map_err(|_| "无法创建更新日志".to_string())?;
         let log_clone = log_file.try_clone().map_err(|_| "更新日志不可用".to_string())?;
-        let autostart = crate::state::request(serde_json::json!({"command":"autostart-status"}))
-            .await
-            .ok()
-            .and_then(|value| value.as_bool())
-            .unwrap_or(false);
+        let autostart = match crate::state::request(serde_json::json!({"command":"autostart-status"})).await {
+            Ok(value) => match value.as_bool() {
+                Some(enabled) => enabled,
+                None => {
+                    let _ = fs::remove_dir_all(&staging);
+                    return Err("无法读取开机自启状态，已取消更新".into());
+                }
+            },
+            Err(error) => {
+                let _ = fs::remove_dir_all(&staging);
+                return Err(error);
+            }
+        };
         let mut command = Command::new(&cli);
         command.args([
             "scoop-update",

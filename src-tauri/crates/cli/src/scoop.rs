@@ -60,17 +60,28 @@ impl ManifestServer {
                 match listener.accept() {
                     Ok((mut stream, _)) => {
                         let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
-                        let mut request = [0u8; 2048];
-                        let length = stream.read(&mut request).unwrap_or(0);
-                        let line = String::from_utf8_lossy(&request[..length])
+                        let mut request = Vec::new();
+                        let mut chunk = [0u8; 512];
+                        while request.len() < 4096 {
+                            let length = stream.read(&mut chunk).unwrap_or(0);
+                            if length == 0 {
+                                break;
+                            }
+                            request.extend_from_slice(&chunk[..length]);
+                            if request.windows(2).any(|window| window == b"\\r\\n") {
+                                break;
+                            }
+                        }
+                        let line = String::from_utf8_lossy(&request)
                             .lines()
                             .next()
                             .unwrap_or("")
                             .to_string();
-                        let get = line == format!("GET {thread_path} HTTP/1.1")
-                            || line == format!("GET {thread_path} HTTP/1.0");
-                        let head = line == format!("HEAD {thread_path} HTTP/1.1")
-                            || line == format!("HEAD {thread_path} HTTP/1.0");
+                        let mut fields = line.split_whitespace();
+                        let method = fields.next().unwrap_or("");
+                        let path = fields.next().unwrap_or("");
+                        let get = method == "GET" && path == thread_path;
+                        let head = method == "HEAD" && path == thread_path;
                         let (status, body) = if get || head {
                             ("200 OK", manifest.as_slice())
                         } else {
@@ -123,9 +134,6 @@ fn path_is_within(path: &Path, root: &Path) -> bool {
 }
 
 fn scoop_root(legacy_exe: &Path) -> Result<PathBuf> {
-    if let Some(root) = env::var_os("SCOOP") {
-        return Ok(PathBuf::from(root));
-    }
     if let Some(root) = legacy_exe
         .parent()
         .and_then(Path::parent)
@@ -135,6 +143,9 @@ fn scoop_root(legacy_exe: &Path) -> Result<PathBuf> {
         if root.join("apps").join(APP).is_dir() {
             return Ok(root.to_path_buf());
         }
+    }
+    if let Some(root) = env::var_os("SCOOP") {
+        return Ok(PathBuf::from(root));
     }
     if let Some(path) = env::var_os("PATH") {
         for directory in env::split_paths(&path) {
@@ -255,11 +266,27 @@ fn installed_manifest(root: &Path) -> Option<Value> {
     )
 }
 
+fn is_local_manifest_url(url: &str) -> bool {
+    let Some(rest) = url.strip_prefix("http://127.0.0.1:") else {
+        return false;
+    };
+    let Some((port, path)) = rest.split_once('/') else {
+        return false;
+    };
+    if port.parse::<u16>().is_err() {
+        return false;
+    }
+    let parts = path.split('/').collect::<Vec<_>>();
+    parts.len() == 3
+        && parts[0].parse::<u32>().is_ok()
+        && parts[1].parse::<u128>().is_ok()
+        && parts[2] == "tyut-keepalive.json"
+}
+
 fn is_managed_by_us(root: &Path) -> bool {
     install_info(root)
         .and_then(|value| value.get("url").and_then(Value::as_str).map(str::to_owned))
-        .as_deref()
-        == Some(MANIFEST_URL)
+        .is_some_and(|url| url == MANIFEST_URL || is_local_manifest_url(&url))
 }
 
 fn current_version(root: &Path) -> Option<String> {
@@ -662,6 +689,19 @@ mod tests {
         assert!(is_msi_guid("{01234567-89AB-CDEF-0123-456789ABCDEF}"));
         assert!(!is_msi_guid("01234567-89AB-CDEF-0123-456789ABCDEF"));
         assert!(!is_msi_guid("{not-a-product-code}"));
+    }
+
+    #[test]
+    fn stale_loopback_manifest_url_is_recognized_for_recovery() {
+        assert!(is_local_manifest_url(
+            "http://127.0.0.1:43122/1234/987654/tyut-keepalive.json"
+        ));
+        assert!(!is_local_manifest_url(
+            "http://example.org:43122/1234/987654/tyut-keepalive.json"
+        ));
+        assert!(!is_local_manifest_url(
+            "http://127.0.0.1:43122/1234/tyut-keepalive.json"
+        ));
     }
 
     #[test]

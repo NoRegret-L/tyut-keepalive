@@ -358,6 +358,15 @@ jobs:
           tar -czf release-output/THIRD-PARTY-NOTICES-AND-SOURCES.tar.gz -C notices .
           python scripts/assemble_signed_release.py release-output "$RELEASE_TAG"
           npm run tauri -- signer sign --app-version "${RELEASE_TAG#v}" release-output/tyut-keepalive.json
+          python - <<'PY'
+          import base64, json, os, pathlib
+          config = json.loads(pathlib.Path("src-tauri/tauri.conf.json").read_text(encoding="utf-8"))
+          public_key = base64.b64decode(config["plugins"]["updater"]["pubkey"], validate=True)
+          signature = base64.b64decode(pathlib.Path("release-output/tyut-keepalive.json.sig").read_text(encoding="ascii").strip(), validate=True)
+          pathlib.Path(os.environ["RUNNER_TEMP"], "tyut-updater.pub").write_bytes(public_key)
+          pathlib.Path(os.environ["RUNNER_TEMP"], "tyut-updater.sig").write_bytes(signature)
+          PY
+          minisign -V -m release-output/tyut-keepalive.json -p "$RUNNER_TEMP/tyut-updater.pub" -x "$RUNNER_TEMP/tyut-updater.sig"
           (cd release-output && sha256sum ./* > ../SHA256SUMS.txt && mv ../SHA256SUMS.txt . && sha256sum -c SHA256SUMS.txt)
       - uses: actions/upload-artifact@v4
         with:

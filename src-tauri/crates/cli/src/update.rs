@@ -225,5 +225,8 @@ mod tests {
         let mut bad = manifest.clone();
         bad["bin"] = serde_json::json!("evil.exe");
         assert!(validate_scoop_manifest(&bad, version).is_err());
+        let mut bad = manifest.clone();
+        bad["pre_install"] = serde_json::json!(["Write-Output 'not allowed'"]);
+        assert!(validate_scoop_manifest(&bad, version).is_err());
     }
 }

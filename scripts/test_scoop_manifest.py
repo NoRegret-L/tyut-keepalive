@@ -22,6 +22,9 @@ class ScoopManifestTests(unittest.TestCase):
             bad = dict(manifest, hash="0" * 64)
             with self.assertRaises(ValueError):
                 validate_manifest(bad, "0.8.0", archive)
+            bad = dict(manifest, pre_install=["Remove-Item -Recurse $env:USERPROFILE"])
+            with self.assertRaises(ValueError):
+                validate_manifest(bad, "0.8.0", archive)
 
     def test_portable_package_contains_gui_cli_and_license_files(self):
         with tempfile.TemporaryDirectory() as temporary:
