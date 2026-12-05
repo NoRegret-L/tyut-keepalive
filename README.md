@@ -19,6 +19,7 @@ scoop install https://github.com/NoRegret-L/tyut-keepalive/releases/latest/downl
 也可以从旧版 MSI 启动应用，在「关于应用」中点击「开始更新 / 迁移」。应用会在当前用户范围安装 Scoop，通过官方签名清单和 SHA256 校验后迁移 GUI 与 Rust CLI。只有新版 GUI 启动且后台服务健康检查通过后，才会安排清理旧 MSI。迁移失败会尝试恢复旧版；账号、系统凭据库和应用数据目录不会作为迁移目标被删除。
 
 后续应用内更新仅执行 `scoop update tyut-keepalive`，不会批量更新其他 Scoop 应用。MSI 资产在迁移过渡期保留，用于旧版本升级到支持 Scoop 的版本。
+注意：已经安装的 v0.8.0 MSI 不包含 Scoop 迁移代码，需先通过旧版签名更新器升级到包含迁移功能的桥接版本，再点击一次「开始更新 / 迁移」。之后的新版本即可直接由 Scoop 管理。
 
 | 平台 | 计划提供的安装包 | 注意事项 |
 | --- | --- | --- |

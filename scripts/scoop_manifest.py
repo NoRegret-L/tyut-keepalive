@@ -33,6 +33,9 @@ def build_manifest(version: str, tag: str, archive: Path) -> dict:
     }
 
 def validate_manifest(manifest: dict, version: str, archive: Path | None = None) -> None:
+    allowed = {"version", "description", "homepage", "license", "url", "hash", "bin", "shortcuts", "notes"}
+    if set(manifest) != allowed:
+        raise ValueError("Scoop manifest contains unreviewed fields or install scripts")
     name = f"{ASSET_PREFIX}{version}-windows-x64.zip"
     expected_url = f"https://github.com/{REPOSITORY}/releases/download/v{version}/{quote(name, safe='')}"
     if manifest.get("version") != version or manifest.get("url") != expected_url:

@@ -6,21 +6,120 @@ use anyhow::{bail, ensure, Context, Result};
 use serde_json::Value;
 use std::{
     env, fs,
+    io::{Read, Write},
+    net::TcpListener,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
     thread,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tyut_keepalive_ipc as ipc;
 
 const APP: &str = "tyut-keepalive";
 const MANIFEST_URL: &str =
     "https://github.com/NoRegret-L/tyut-keepalive/releases/latest/download/tyut-keepalive.json";
-const INSTALLER: &str =
-    "$ErrorActionPreference = 'Stop'; [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; Invoke-RestMethod -Uri 'https://get.scoop.sh' | Invoke-Expression";
+const INSTALLER: &str = "$ErrorActionPreference = 'Stop'; [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; $script = Join-Path $env:TEMP ('tyut-scoop-bootstrap-' + $PID + '.ps1'); try { Invoke-WebRequest -UseBasicParsing -Uri 'https://get.scoop.sh' -OutFile $script; Unblock-File -LiteralPath $script; & $script; if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) { exit $LASTEXITCODE } } finally { Remove-Item -LiteralPath $script -Force -ErrorAction SilentlyContinue }";
 
 fn log(message: &str) {
     eprintln!("[scoop-update] {message}");
+    if let Ok(directory) = ipc::data_dir() {
+        let _ = fs::create_dir_all(&directory);
+        if let Ok(mut file) = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(directory.join("scoop-update.log"))
+        {
+            let _ = writeln!(file, "{message}");
+        }
+    }
+}
+
+struct ManifestServer {
+    url: String,
+    shutdown: Arc<AtomicBool>,
+    thread: Option<thread::JoinHandle<()>>,
+}
+
+impl ManifestServer {
+    fn start(manifest: Vec<u8>) -> Result<Self> {
+        let listener = TcpListener::bind(("127.0.0.1", 0))
+            .context("无法启动本地 Scoop 清单服务")?;
+        listener.set_nonblocking(true)?;
+        let address = listener.local_addr()?;
+        let nonce = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
+        let request_path = format!("/{}/{nonce}/tyut-keepalive.json", std::process::id());
+        let thread_path = request_path.clone();
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let thread_shutdown = Arc::clone(&shutdown);
+        let handle = thread::spawn(move || {
+            while !thread_shutdown.load(Ordering::Acquire) {
+                match listener.accept() {
+                    Ok((mut stream, _)) => {
+                        let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                        let mut request = [0u8; 2048];
+                        let length = stream.read(&mut request).unwrap_or(0);
+                        let line = String::from_utf8_lossy(&request[..length])
+                            .lines()
+                            .next()
+                            .unwrap_or("")
+                            .to_string();
+                        let get = line == format!("GET {thread_path} HTTP/1.1")
+                            || line == format!("GET {thread_path} HTTP/1.0");
+                        let head = line == format!("HEAD {thread_path} HTTP/1.1")
+                            || line == format!("HEAD {thread_path} HTTP/1.0");
+                        let (status, body) = if get || head {
+                            ("200 OK", manifest.as_slice())
+                        } else {
+                            ("404 Not Found", &[][..])
+                        };
+                        let header = format!(
+                            "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+                            body.len()
+                        );
+                        let _ = stream.write_all(header.as_bytes());
+                        if get {
+                            let _ = stream.write_all(body);
+                        }
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        thread::sleep(Duration::from_millis(40));
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+        Ok(Self {
+            url: format!("http://{address}{request_path}"),
+            shutdown,
+            thread: Some(handle),
+        })
+    }
+}
+
+impl Drop for ManifestServer {
+    fn drop(&mut self) {
+        self.shutdown.store(true, Ordering::Release);
+        if let Some(handle) = self.thread.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+fn path_is_within(path: &Path, root: &Path) -> bool {
+    let normalize = |value: &Path| {
+        value
+            .to_string_lossy()
+            .replace('/', "\\")
+            .trim_end_matches('\\')
+            .to_lowercase()
+    };
+    let path = normalize(path);
+    let root = normalize(root);
+    path == root || path.starts_with(&(root + "\\"))
 }
 
 fn scoop_root(legacy_exe: &Path) -> Result<PathBuf> {
@@ -79,7 +178,10 @@ fn ensure_scoop(root: &Path) -> Result<()> {
     if !output.status.success() {
         bail!(
             "Scoop 安装失败：{}",
-            String::from_utf8_lossy(&output.stderr).chars().take(2000).collect::<String>()
+            String::from_utf8_lossy(&output.stderr)
+                .chars()
+                .take(2000)
+                .collect::<String>()
         );
     }
     ensure!(
@@ -92,7 +194,13 @@ fn ensure_scoop(root: &Path) -> Result<()> {
 fn run_scoop(root: &Path, args: &[String]) -> Result<()> {
     let script = scoop_script(root).context("找不到 Scoop PowerShell 入口")?;
     let mut command = Command::new("powershell.exe");
-    command.args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"]);
+    command.args([
+        "-NoProfile",
+        "-NonInteractive",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+    ]);
     command.arg(script);
     command.args(args);
     command.env("SCOOP", root);
@@ -100,28 +208,16 @@ fn run_scoop(root: &Path, args: &[String]) -> Result<()> {
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         let stdout = String::from_utf8_lossy(&output.stdout);
+        let details = if stderr.trim().is_empty() { stdout } else { stderr };
         bail!(
             "Scoop 命令失败：{}",
-            if stderr.trim().is_empty() { stdout } else { stderr }.chars().take(3000).collect::<String>()
+            details.chars().take(3000).collect::<String>()
         );
     }
     if !output.stdout.is_empty() {
         log(&String::from_utf8_lossy(&output.stdout));
     }
     Ok(())
-}
-
-fn path_is_within(path: &Path, root: &Path) -> bool {
-    let normalize = |value: &Path| {
-        value
-            .to_string_lossy()
-            .replace('/', "\\")
-            .trim_end_matches('\\')
-            .to_lowercase()
-    };
-    let path = normalize(path);
-    let root = normalize(root);
-    path == root || path.starts_with(&(root + "\\"))
 }
 
 fn app_root(root: &Path) -> PathBuf {
@@ -134,6 +230,15 @@ fn read_json(directory: &Path, names: &[&str]) -> Option<Value> {
             .ok()
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
     })
+}
+
+fn install_info_path(root: &Path) -> Result<PathBuf> {
+    let directory = app_root(root).join("current");
+    ["scoop-install.json", "install.json"]
+        .iter()
+        .map(|name| directory.join(name))
+        .find(|path| path.is_file())
+        .context("Scoop 未保存应用安装记录")
 }
 
 fn install_info(root: &Path) -> Option<Value> {
@@ -155,6 +260,26 @@ fn is_managed_by_us(root: &Path) -> bool {
         .and_then(|value| value.get("url").and_then(Value::as_str).map(str::to_owned))
         .as_deref()
         == Some(MANIFEST_URL)
+}
+
+fn current_version(root: &Path) -> Option<String> {
+    installed_manifest(root)
+        .and_then(|value| value.get("version").and_then(Value::as_str).map(str::to_owned))
+}
+
+fn set_install_url(root: &Path, url: &str) -> Result<(PathBuf, Vec<u8>)> {
+    let path = install_info_path(root)?;
+    let original = fs::read(&path)?;
+    let mut value: Value = serde_json::from_slice(&original)?;
+    value["url"] = Value::String(url.to_string());
+    fs::write(&path, serde_json::to_vec_pretty(&value)?)?;
+    Ok((path, original))
+}
+
+fn restore_install_info(backup: Option<(PathBuf, Vec<u8>)>) {
+    if let Some((path, bytes)) = backup {
+        let _ = fs::write(path, bytes);
+    }
 }
 
 fn wait_for_parent(pid: u32) -> Result<()> {
@@ -190,19 +315,15 @@ fn wait_for_service_stopped() -> Result<()> {
     Ok(())
 }
 
-fn current_version(root: &Path) -> Option<String> {
-    installed_manifest(root)
-        .and_then(|value| value.get("version").and_then(Value::as_str).map(str::to_owned))
-}
-
 fn verify_installed(root: &Path, expected: &Value, version: &str) -> Result<()> {
     let installed = installed_manifest(root).context("Scoop 未保存已安装应用清单")?;
     ensure!(
-        is_managed_by_us(root)
-            && installed["version"].as_str() == Some(version)
-            && installed["url"] == expected["url"]
-            && installed["hash"] == expected["hash"],
+        is_managed_by_us(root) && &installed == expected,
         "Scoop 安装结果与已验证的官方清单不一致"
+    );
+    ensure!(
+        installed["version"].as_str() == Some(version),
+        "Scoop 安装版本不匹配"
     );
     let current = app_root(root).join("current");
     ensure!(current.join("tyut-keepalive.exe").is_file(), "Scoop 安装缺少 GUI");
@@ -227,7 +348,10 @@ fn run_cli(cli: &Path, args: &[&str]) -> Result<()> {
     if !output.status.success() {
         bail!(
             "Rust CLI 操作失败：{}",
-            String::from_utf8_lossy(&output.stderr).chars().take(2000).collect::<String>()
+            String::from_utf8_lossy(&output.stderr)
+                .chars()
+                .take(2000)
+                .collect::<String>()
         );
     }
     Ok(())
@@ -279,7 +403,10 @@ fn is_msi_guid(value: &str) -> bool {
         && bytes[37] == b'}'
         && [9, 14, 19, 24].iter().all(|index| bytes[*index] == b'-')
         && bytes.iter().enumerate().all(|(index, byte)| {
-            index == 0 || index == 37 || [9, 14, 19, 24].contains(&index) || byte.is_ascii_hexdigit()
+            index == 0
+                || index == 37
+                || [9, 14, 19, 24].contains(&index)
+                || byte.is_ascii_hexdigit()
         })
 }
 
@@ -302,7 +429,14 @@ if ($found.Count -ne 1) { exit 2 }
 $found[0].PSChildName
 "#;
     let output = Command::new("powershell.exe")
-        .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", SCRIPT])
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-Command",
+            SCRIPT,
+        ])
         .env("TYUT_LEGACY_INSTALL_DIR", install_directory)
         .output()
         .context("无法查询旧 MSI 安装记录")?;
@@ -353,8 +487,11 @@ fn update_after_parent_exit(
     wait_for_service_stopped()?;
     let manifest_path = staging.join("tyut-keepalive.json");
     let signature_path = staging.join("tyut-keepalive.json.sig");
-    let manifest = update::verify_scoop_manifest(&manifest_path, &signature_path, expected_version)
-        .context("Scoop 发布清单签名验证失败")?;
+    let manifest_bytes = fs::read(&manifest_path)?;
+    let manifest =
+        update::verify_scoop_manifest(&manifest_path, &signature_path, expected_version)
+            .context("Scoop 发布清单签名验证失败")?;
+    let server = ManifestServer::start(manifest_bytes)?;
 
     let legacy_exe = fs::canonicalize(legacy_exe).unwrap_or_else(|_| legacy_exe.to_path_buf());
     let root = scoop_root(&legacy_exe)?;
@@ -367,18 +504,37 @@ fn update_after_parent_exit(
         bail!("Scoop 中已存在同名但来源不同的应用；为避免覆盖，已停止迁移");
     }
 
-    if managed {
-        log("执行 scoop update tyut-keepalive");
-        run_scoop(&root, &["update".into(), APP.into()])?;
+    let local_manifest_url = server.url.clone();
+    let install_info_backup = if managed {
+        Some(set_install_url(&root, &local_manifest_url)?)
     } else {
-        log("执行 Scoop 首次安装");
-        run_scoop(&root, &["install".into(), MANIFEST_URL.into()])?;
-    }
+        None
+    };
 
-    if let Err(error) = verify_installed(&root, &manifest, expected_version) {
+    let update_result = if managed {
+        log("使用已验证的本地清单执行 scoop update tyut-keepalive");
+        run_scoop(&root, &["update".into(), APP.into()])
+    } else {
+        log("使用已验证的本地清单执行 Scoop 首次安装");
+        run_scoop(&root, &["install".into(), local_manifest_url])
+    };
+    if let Err(error) = update_result {
         rollback(&root, previous_version.as_deref());
+        restore_install_info(install_info_backup);
         return Err(error);
     }
+
+    if let Err(error) = set_install_url(&root, MANIFEST_URL) {
+        rollback(&root, previous_version.as_deref());
+        restore_install_info(install_info_backup);
+        return Err(error);
+    }
+    if let Err(error) = verify_installed(&root, &manifest, expected_version) {
+        rollback(&root, previous_version.as_deref());
+        restore_install_info(install_info_backup);
+        return Err(error);
+    }
+    drop(server);
 
     let current = app_directory.join("current");
     let cli = current.join("tyut-keepalive-cli.exe");
@@ -423,8 +579,13 @@ fn update_after_parent_exit(
             return Err(error);
         }
     }
+
+    if migration {
+        log("Scoop 迁移和后台健康检查通过；旧 MSI 清理在后台继续");
+    } else {
+        log("Scoop 更新及后台健康检查通过");
+    }
     let _ = fs::remove_dir_all(staging);
-    log("Scoop 更新及后台健康检查通过");
     Ok(())
 }
 
@@ -504,7 +665,14 @@ mod tests {
     }
 
     #[test]
-    fn app_directory_name_is_fixed() {
-        assert_eq!(app_root(Path::new("C:/Users/test/scoop")), PathBuf::from("C:/Users/test/scoop/apps/tyut-keepalive"));
+    fn path_prefix_check_is_component_safe_and_case_insensitive() {
+        assert!(path_is_within(
+            Path::new("C:/Users/Test/scoop/apps/tyut-keepalive/current/app.exe"),
+            Path::new("c:/users/test/SCOOP/apps/tyut-keepalive")
+        ));
+        assert!(!path_is_within(
+            Path::new("C:/Users/Test/scoop/apps/tyut-keepalive-old/app.exe"),
+            Path::new("C:/Users/Test/scoop/apps/tyut-keepalive")
+        ));
     }
 }

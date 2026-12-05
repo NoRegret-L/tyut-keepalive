@@ -139,6 +139,12 @@ pub fn verify(archive: &Path, sig_path: &Path) -> Result<String> {
 }
 
 pub fn validate_scoop_manifest(manifest: &Value, expected_version: &str) -> Result<()> {
+    let object = manifest.as_object().context("Scoop 清单必须是 JSON 对象")?;
+    let allowed = ["version", "description", "homepage", "license", "url", "hash", "bin", "shortcuts", "notes"];
+    ensure!(
+        object.keys().all(|key| allowed.contains(&key.as_str())),
+        "Scoop 清单包含未审核字段或安装脚本"
+    );
     let version = Version::parse(
         manifest["version"]
             .as_str()

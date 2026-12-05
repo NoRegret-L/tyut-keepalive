@@ -175,9 +175,6 @@ fn path_is_within(path: &std::path::Path, root: &std::path::Path) -> bool {
 #[cfg(windows)]
 fn scoop_root(executable: &std::path::Path) -> Option<std::path::PathBuf> {
     use std::{env, path::PathBuf};
-    if let Some(root) = env::var_os("SCOOP") {
-        return Some(PathBuf::from(root));
-    }
     if let Some(root) = executable
         .parent()
         .and_then(std::path::Path::parent)
@@ -187,6 +184,9 @@ fn scoop_root(executable: &std::path::Path) -> Option<std::path::PathBuf> {
         if root.join("apps").join("tyut-keepalive").is_dir() {
             return Some(root.to_path_buf());
         }
+    }
+    if let Some(root) = env::var_os("SCOOP") {
+        return Some(PathBuf::from(root));
     }
     if let Some(path) = env::var_os("PATH") {
         for directory in env::split_paths(&path) {
