@@ -69,6 +69,7 @@ jobs:
           set -euo pipefail
           python scripts/check_security.py
           python scripts/test_license_report.py
+          python scripts/test_scoop_manifest.py
           cargo deny --manifest-path src-tauri/Cargo.toml --config src-tauri/deny.toml --locked check licenses
           output="$RUNNER_TEMP/dependency-evidence"
           scratch="$RUNNER_TEMP/notice-checkout"
@@ -237,12 +238,22 @@ jobs:
           if ($p.ExitCode -ne 0) { throw "MSI extraction failed: $($p.ExitCode)" }
           python scripts/verify_license_bundle.py --resources src-tauri/license-evidence --directory "$target"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $gui = "release-output/TYUT-Keepalive-GUI-$($env:RELEASE_TAG)-windows-x64.zip"
+          python scripts/package_scoop_windows.py --directory "$target" --output "$gui"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Get-ChildItem -Path $target -Recurse -File | ForEach-Object { $_.FullName.Substring($target.Length + 1) } | Sort-Object | Set-Content -Encoding utf8 "$env:RUNNER_TEMP/native-windows.txt"
       - uses: actions/upload-artifact@v4
         with:
           name: signed-native-inventory-${{ matrix.platform }}
           path: ${{ runner.temp }}/native-${{ matrix.platform }}.txt
           if-no-files-found: error
+      - name: Sign Windows Scoop GUI archive
+        if: runner.os == 'Windows'
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: npm run tauri -- signer sign --app-version "${RELEASE_TAG#v}" "release-output/TYUT-Keepalive-GUI-${RELEASE_TAG}-windows-x64.zip"
       - name: Sign standalone CLI archive
         shell: bash
         env:
@@ -335,6 +346,9 @@ jobs:
           npm run tauri -- signer sign --app-version "${RELEASE_TAG#v}" release-output/*-linux-x64.tar.gz
       - name: Verify actual signatures and assemble complete manifest
         shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           set -euo pipefail
           sudo apt-get update
@@ -343,6 +357,16 @@ jobs:
           python -c 'import json,os; assert json.load(open("notices/SOURCE-ACCESS.json"))["commit"] == os.environ["SOURCE_SHA"]'
           tar -czf release-output/THIRD-PARTY-NOTICES-AND-SOURCES.tar.gz -C notices .
           python scripts/assemble_signed_release.py release-output "$RELEASE_TAG"
+          npm run tauri -- signer sign --app-version "${RELEASE_TAG#v}" release-output/tyut-keepalive.json
+          python - <<'PY'
+          import base64, json, os, pathlib
+          config = json.loads(pathlib.Path("src-tauri/tauri.conf.json").read_text(encoding="utf-8"))
+          public_key = base64.b64decode(config["plugins"]["updater"]["pubkey"], validate=True)
+          signature = base64.b64decode(pathlib.Path("release-output/tyut-keepalive.json.sig").read_text(encoding="ascii").strip(), validate=True)
+          pathlib.Path(os.environ["RUNNER_TEMP"], "tyut-updater.pub").write_bytes(public_key)
+          pathlib.Path(os.environ["RUNNER_TEMP"], "tyut-updater.sig").write_bytes(signature)
+          PY
+          minisign -V -m release-output/tyut-keepalive.json -p "$RUNNER_TEMP/tyut-updater.pub" -x "$RUNNER_TEMP/tyut-updater.sig"
           (cd release-output && sha256sum ./* > ../SHA256SUMS.txt && mv ../SHA256SUMS.txt . && sha256sum -c SHA256SUMS.txt)
       - uses: actions/upload-artifact@v4
         with:
@@ -359,7 +383,7 @@ jobs:
           set -euo pipefail
           test "$GH_REPO" = NoRegret-L/tyut-keepalive
           test "$(gh api "repos/$GH_REPO/commits/$RELEASE_TAG" --jq .sha)" = "$SOURCE_SHA"
-          notes="CLI-first signed release: Windows/macOS GUI + CLI; Linux CLI only. Built and signature-verified by GitHub Actions. Physical-device installation smoke tests are not included in this automated build. Source: $SOURCE_SHA"
+          notes="CLI-first signed release: Windows Scoop GUI + Rust CLI (MSI retained for legacy migration), macOS GUI + CLI, Linux CLI only. Scoop manifest and package are signed and hash-verified. Physical-device installation smoke tests are not included in this automated build. Source: $SOURCE_SHA"
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             test "$RELEASE_TAG" = "v0.8.0"
             test "$(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft)" = true

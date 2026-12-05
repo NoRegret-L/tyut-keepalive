@@ -441,7 +441,7 @@ async function checkUpdate() {
   $("updateNotes").textContent = "";
   try {
     pendingUpdate = await invoke("check_update");
-    $("updateStatus").textContent = pendingUpdate ? "发现新版 v" + pendingUpdate.version : "当前没有可用的更新";
+    $("updateStatus").textContent = pendingUpdate ? (pendingUpdate.migrationRequired ? "需要迁移到 Scoop · v" + pendingUpdate.version : "发现新版 v" + pendingUpdate.version) : "当前没有可用的更新";
     $("updateNotes").textContent = pendingUpdate?.notes || "";
     $("updateNotes").hidden = !$("updateNotes").textContent;
   } catch (error) {
@@ -452,14 +452,21 @@ $("checkUpdate").addEventListener("click", checkUpdate);
 $("installUpdate").addEventListener("click", async () => {
   if (!ready || busy || updateBusy || !pendingUpdate) return;
   const version = pendingUpdate.version;
-  if (!window.confirm("下载并安装签名更新 v" + version + "？安装成功后应用可能重新启动。")) return;
+  const migration = Boolean(pendingUpdate.migrationRequired);
+  const scoop = pendingUpdate.method === "scoop";
+  const prompt = migration
+    ? "将自动安装 Scoop 并迁移到 v" + version + "。旧版仅在新版启动和后台服务验证成功后才会清理；继续？"
+    : scoop
+      ? "将通过 Scoop 更新到 v" + version + "。更新期间应用会退出并自动重新启动；继续？"
+      : "将下载、验证签名并安装 v" + version + "。安装成功后应用会自动重新启动；继续？";
+  if (!window.confirm(prompt)) return;
   updateBusy = true;
   pendingUpdate = null;
   updateControls();
-  $("updateStatus").textContent = "正在下载、验证签名并安装";
+  $("updateStatus").textContent = migration ? "正在安装 Scoop 并迁移应用" : scoop ? "正在通过 Scoop 更新应用" : "正在下载、验证签名并安装";
   try {
     await invoke("install_update", { version });
-    $("updateStatus").textContent = "安装操作已完成，请按系统提示重新启动";
+    $("updateStatus").textContent = "更新辅助进程已启动，应用即将退出并自动重启";
   } catch (error) {
     $("updateStatus").textContent = String(error);
   } finally { updateBusy = false; updateControls(); }
@@ -467,7 +474,7 @@ $("installUpdate").addEventListener("click", async () => {
 async function initUpdates() {
   try {
     updatesEnabled = await invoke("update_enabled");
-    $("updateStatus").textContent = updatesEnabled ? "签名更新可用" : "签名更新不可用：测试版、未配置可信公钥或不支持的安装格式";
+    $("updateStatus").textContent = updatesEnabled ? "Windows 使用 Scoop 更新；macOS 使用签名更新" : "更新不可用：测试版、未配置可信公钥或不支持的平台";
     updateControls();
     if (updatesEnabled) await checkUpdate();
   } catch {
