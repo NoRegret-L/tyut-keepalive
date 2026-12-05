@@ -17,7 +17,7 @@ const APP: &str = "tyut-keepalive";
 const MANIFEST_URL: &str =
     "https://github.com/NoRegret-L/tyut-keepalive/releases/latest/download/tyut-keepalive.json";
 const INSTALLER: &str =
-    "$ErrorActionPreference = 'Stop'; Invoke-RestMethod -Uri 'https://get.scoop.sh' | Invoke-Expression";
+    "$ErrorActionPreference = 'Stop'; [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; Invoke-RestMethod -Uri 'https://get.scoop.sh' | Invoke-Expression";
 
 fn log(message: &str) {
     eprintln!("[scoop-update] {message}");
@@ -393,10 +393,14 @@ pub fn update(
     legacy_exe: &Path,
     autostart: bool,
 ) -> Result<()> {
-    wait_for_parent(parent_pid)?;
+    if let Err(error) = wait_for_parent(parent_pid) {
+        let _ = fs::remove_dir_all(staging);
+        return Err(error);
+    }
     match update_after_parent_exit(expected_version, staging, legacy_exe, autostart) {
         Ok(()) => Ok(()),
         Err(error) => {
+            let _ = fs::remove_dir_all(staging);
             log(&format!("更新失败，尝试恢复旧版：{error:#}"));
             let legacy = fs::canonicalize(legacy_exe).unwrap_or_else(|_| legacy_exe.to_path_buf());
             restart_legacy(&legacy, autostart);

@@ -27,9 +27,7 @@ pub(crate) struct UpdateState {
 }
 
 enum PendingUpdate {
-    #[cfg(windows)]
     Scoop { version: String },
-    #[cfg(not(windows))]
     Tauri(Update),
 }
 
@@ -355,14 +353,18 @@ pub(crate) async fn install_update(
         let cli = tyut_keepalive_ipc::bundled_cli().map_err(|_| "缺少内置 Rust CLI".to_string())?;
         let legacy_executable =
             std::env::current_exe().map_err(|_| "无法定位当前应用".to_string())?;
+        let parent_pid = std::process::id().to_string();
+        let staging_arg = staging.to_string_lossy().into_owned();
+        let legacy_arg = legacy_executable.to_string_lossy().into_owned();
+        let autostart_arg = if autostart { "true" } else { "false" };
         let mut command = Command::new(&cli);
         command.args([
             "scoop-update",
-            &std::process::id().to_string(),
+            &parent_pid,
             &version,
-            staging.to_string_lossy().as_ref(),
-            legacy_executable.to_string_lossy().as_ref(),
-            if autostart { "true" } else { "false" },
+            &staging_arg,
+            &legacy_arg,
+            autostart_arg,
         ]);
         command.stdin(Stdio::null());
         let log_path = data_dir.join("scoop-update.log");
