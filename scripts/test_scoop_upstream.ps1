@@ -69,9 +69,14 @@ function Invoke-ScoopCommand {
 
 function Set-ScoopLastUpdateStale {
     $configPath = Join-Path $env:XDG_CONFIG_HOME 'scoop\config.json'
-    $config = [System.IO.File]::ReadAllText($configPath) | ConvertFrom-Json
+    $config = if (Test-Path -LiteralPath $configPath) {
+        [System.IO.File]::ReadAllText($configPath) | ConvertFrom-Json
+    } else {
+        [pscustomobject]@{}
+    }
     # Four hours exceeds Scoop upstream's three-hour Core update threshold.
     $config | Add-Member -MemberType NoteProperty -Name 'last_update' -Value ([DateTime]::Now.AddHours(-4).ToString('o')) -Force
+    $null = New-Item -ItemType Directory -Force -Path (Split-Path -Parent $configPath)
     Write-Utf8NoBom -Path $configPath -Content ($config | ConvertTo-Json -Depth 16)
 }
 
