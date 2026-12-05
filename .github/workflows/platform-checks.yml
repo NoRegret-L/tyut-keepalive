@@ -37,6 +37,7 @@ jobs:
           python scripts/check_security.py
           python scripts/check_glib_backport.py
           python scripts/test_release_checks.py
+          python scripts/test_scoop_manifest.py
   unit:
     if: ${{ !startsWith(inputs.os, 'ubuntu-') }}
     runs-on: ${{ inputs.os }}
@@ -65,6 +66,7 @@ jobs:
           python scripts/check_security.py
           python scripts/check_glib_backport.py
           python scripts/test_release_checks.py
+          python scripts/test_scoop_manifest.py
       - name: Resolve dependencies
         run: cargo metadata --manifest-path src-tauri/Cargo.toml --format-version 1 --locked > cargo-metadata.json
       - name: Verify the core dependency boundary

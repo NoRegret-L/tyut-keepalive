@@ -14,6 +14,8 @@ mod models;
 mod error;
 mod power;
 mod update;
+#[cfg(windows)]
+mod scoop;
 use std::{
     io::{self, BufRead, IsTerminal, Read, Write},
     path::{Path, PathBuf},
@@ -273,6 +275,20 @@ fn main_result() -> Result<()> {
     let dir = data_dir()?;
     match args.as_slice() {
         ["verify-update", archive, signature] => println!("签名及版本验证通过：{}", update::verify(Path::new(archive), Path::new(signature))?),
+        #[cfg(windows)]
+        ["scoop-update", parent_pid, version, staging, legacy_exe, autostart] => {
+            scoop::update(
+                parent_pid.parse()?,
+                version,
+                Path::new(staging),
+                Path::new(legacy_exe),
+                autostart.parse()?,
+            )?;
+        }
+        #[cfg(windows)]
+        ["scoop-cleanup", parent_pid, legacy_exe] => {
+            scoop::cleanup(parent_pid.parse()?, Path::new(legacy_exe))?;
+        }
         ["run"] => daemon(dir, true)?,
         ["serve"] => serve(dir)?,
         ["daemon"] => daemon(dir, false)?,

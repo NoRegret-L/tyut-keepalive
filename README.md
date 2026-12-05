@@ -8,9 +8,21 @@
 
 从官方 [Releases](https://github.com/NoRegret-L/tyut-keepalive/releases) 下载实际已发布的对应平台安装包。旧版发布资产的名称可能不同，不要把开发分支当成已发布安装包。
 
+### Windows（Scoop，默认方式）
+
+首次安装可先安装官方 Scoop，再安装应用：
+
+```powershell
+scoop install https://github.com/NoRegret-L/tyut-keepalive/releases/latest/download/tyut-keepalive.json
+```
+
+也可以从旧版 MSI 启动应用，在「关于应用」中点击「开始更新 / 迁移」。应用会在当前用户范围安装 Scoop，通过官方签名清单和 SHA256 校验后迁移 GUI 与 Rust CLI。只有新版 GUI 启动且后台服务健康检查通过后，才会安排清理旧 MSI。迁移失败会尝试恢复旧版；账号、系统凭据库和应用数据目录不会作为迁移目标被删除。
+
+后续应用内更新仅执行 `scoop update tyut-keepalive`，不会批量更新其他 Scoop 应用。MSI 资产在迁移过渡期保留，用于旧版本升级到支持 Scoop 的版本。
+
 | 平台 | 计划提供的安装包 | 注意事项 |
 | --- | --- | --- |
-| Windows x64 | MSI（内置 CLI）或独立 CLI ZIP | 按安装器提示安装，需 WebView2 |
+| Windows x64 | Scoop（GUI + Rust CLI）；独立 CLI ZIP | 推荐通过应用内更新按钮自动安装/迁移 Scoop；需要 WebView2 |
 | macOS Universal（Intel / Apple Silicon） | DMG（内置 CLI）或独立 CLI tar.gz | 拖入应用程序目录；实际兼容性和系统签名仍需验证 |
 | Linux x64 | CLI tar.gz | Ubuntu 20.04 / GLIBC 2.31 为 CI 基线；不需要 WebView |
 
