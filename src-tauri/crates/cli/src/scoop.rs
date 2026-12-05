@@ -24,6 +24,10 @@ const MANIFEST_URL: &str =
     "https://github.com/NoRegret-L/tyut-keepalive/releases/latest/download/tyut-keepalive.json";
 const INSTALLER: &str = "$ErrorActionPreference = 'Stop'; [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; $script = Join-Path $env:TEMP ('tyut-scoop-bootstrap-' + $PID + '.ps1'); try { Invoke-WebRequest -UseBasicParsing -Uri 'https://get.scoop.sh' -OutFile $script; Unblock-File -LiteralPath $script; & $script; if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) { exit $LASTEXITCODE } } finally { Remove-Item -LiteralPath $script -Force -ErrorAction SilentlyContinue }";
 
+fn has_http_request_line_terminator(request: &[u8]) -> bool {
+    request.windows(2).any(|window| window == b"\r\n")
+}
+
 fn log(message: &str) {
     eprintln!("[scoop-update] {message}");
     if let Ok(directory) = ipc::data_dir() {
@@ -68,7 +72,7 @@ impl ManifestServer {
                                 break;
                             }
                             request.extend_from_slice(&chunk[..length]);
-                            if request.windows(2).any(|window| window == b"\\r\\n") {
+                            if has_http_request_line_terminator(&request) {
                                 break;
                             }
                         }
@@ -266,6 +270,48 @@ fn installed_manifest(root: &Path) -> Option<Value> {
     )
 }
 
+fn config_bool(path: &Path, key: &str) -> bool {
+    let Ok(bytes) = fs::read(path) else {
+        return false;
+    };
+    let Ok(value) = serde_json::from_slice::<Value>(&bytes) else {
+        return false;
+    };
+    value
+        .as_object()
+        .and_then(|object| {
+            object
+                .iter()
+                .find(|(name, _)| name.eq_ignore_ascii_case(key))
+                .map(|(_, value)| value)
+        })
+        .is_some_and(|value| {
+            value.as_bool().unwrap_or_else(|| {
+                value
+                    .as_str()
+                    .is_some_and(|text| text.eq_ignore_ascii_case("true"))
+            })
+        })
+}
+
+fn scoop_no_junction_enabled(root: &Path) -> bool {
+    // Scoop's portable root config takes precedence over the user config.
+    let portable_config = root.join("config.json");
+    if portable_config.is_file() {
+        return config_bool(&portable_config, "NO_JUNCTION");
+    }
+
+    let config_home = env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| {
+            env::var_os("USERPROFILE")
+                .map(|home| PathBuf::from(home).join(".config"))
+        });
+    config_home.is_some_and(|home| {
+        config_bool(&home.join("scoop").join("config.json"), "NO_JUNCTION")
+    })
+}
+
 fn is_local_manifest_url(url: &str) -> bool {
     let Some(rest) = url.strip_prefix("http://127.0.0.1:") else {
         return false;
@@ -294,19 +340,39 @@ fn current_version(root: &Path) -> Option<String> {
         .and_then(|value| value.get("version").and_then(Value::as_str).map(str::to_owned))
 }
 
+fn restore_install_info_bytes(original: &[u8]) -> Result<Vec<u8>> {
+    let mut value: Value = serde_json::from_slice(original)?;
+    if value
+        .get("url")
+        .and_then(Value::as_str)
+        .is_some_and(is_local_manifest_url)
+    {
+        // Recover interrupted older updates to the durable official URL.
+        value["url"] = Value::String(MANIFEST_URL.to_string());
+        return Ok(serde_json::to_vec_pretty(&value)?);
+    }
+    Ok(original.to_vec())
+}
+
 fn set_install_url(root: &Path, url: &str) -> Result<(PathBuf, Vec<u8>)> {
-    let path = install_info_path(root)?;
+    let path = fs::canonicalize(install_info_path(root)?)
+        .context("无法解析 Scoop 当前版本的安装记录路径")?;
     let original = fs::read(&path)?;
+    let restore_bytes = restore_install_info_bytes(&original)?;
     let mut value: Value = serde_json::from_slice(&original)?;
     value["url"] = Value::String(url.to_string());
     fs::write(&path, serde_json::to_vec_pretty(&value)?)?;
-    Ok((path, original))
+    // Canonicalization pins the backup to the physical version directory,
+    // not the mutable apps/<app>/current junction.
+    Ok((path, restore_bytes))
 }
 
-fn restore_install_info(backup: Option<(PathBuf, Vec<u8>)>) {
+fn restore_install_info(backup: Option<&(PathBuf, Vec<u8>)>) -> Result<()> {
     if let Some((path, bytes)) = backup {
-        let _ = fs::write(path, bytes);
+        fs::write(path, bytes)
+            .with_context(|| format!("无法恢复 Scoop 安装记录：{}", path.display()))?;
     }
+    Ok(())
 }
 
 fn wait_for_parent(pid: u32) -> Result<()> {
@@ -414,12 +480,34 @@ fn restart_legacy(executable: &Path, autostart: bool) {
     }
 }
 
-fn rollback(root: &Path, previous_version: Option<&str>) {
+fn rollback(root: &Path, previous_version: Option<&str>) -> Result<()> {
     if let Some(version) = previous_version {
         let pinned = format!("{APP}@{version}");
-        let _ = run_scoop(root, &["reset".into(), pinned]);
+        run_scoop(root, &["reset".into(), pinned])?;
     } else if app_root(root).exists() {
-        let _ = run_scoop(root, &["uninstall".into(), APP.into()]);
+        run_scoop(root, &["uninstall".into(), APP.into()])?;
+    }
+    Ok(())
+}
+
+fn recover_failed_update(
+    root: &Path,
+    previous_version: Option<&str>,
+    backup: Option<&(PathBuf, Vec<u8>)>,
+) -> Result<()> {
+    let rollback_result = rollback(root, previous_version);
+    let restore_result = restore_install_info(backup);
+    match (rollback_result, restore_result) {
+        (Ok(()), Ok(())) => Ok(()),
+        (Err(rollback_error), Ok(())) => {
+            Err(rollback_error).context("Scoop 版本回滚失败")
+        }
+        (Ok(()), Err(restore_error)) => {
+            Err(restore_error).context("Scoop 原版本安装记录恢复失败")
+        }
+        (Err(rollback_error), Err(restore_error)) => bail!(
+            "Scoop 版本回滚失败：{rollback_error:#}；原版本安装记录恢复失败：{restore_error:#}"
+        ),
     }
 }
 
@@ -523,9 +611,16 @@ fn update_after_parent_exit(
     let legacy_exe = fs::canonicalize(legacy_exe).unwrap_or_else(|_| legacy_exe.to_path_buf());
     let root = scoop_root(&legacy_exe)?;
     ensure_scoop(&root)?;
+    ensure!(
+        !scoop_no_junction_enabled(&root),
+        "检测到 Scoop 配置 NO_JUNCTION=true；当前更新器依赖 current junction，已安全停止且未修改安装"
+    );
 
     let previous_version = current_version(&root);
     let app_directory = app_root(&root);
+    if app_directory.exists() && !app_directory.join("current").is_dir() {
+        bail!("Scoop 应用目录缺少 current junction；可能启用了 NO_JUNCTION 或安装不完整。为避免覆盖，已停止更新");
+    }
     let managed = is_managed_by_us(&root);
     if app_directory.exists() && !managed {
         bail!("Scoop 中已存在同名但来源不同的应用；为避免覆盖，已停止迁移");
@@ -546,20 +641,57 @@ fn update_after_parent_exit(
         run_scoop(&root, &["install".into(), local_manifest_url])
     };
     if let Err(error) = update_result {
-        rollback(&root, previous_version.as_deref());
-        restore_install_info(install_info_backup);
+        if let Err(recovery_error) = recover_failed_update(
+            &root,
+            previous_version.as_deref(),
+            install_info_backup.as_ref(),
+        ) {
+            return Err(error.context(format!(
+                "Scoop 更新失败，恢复过程也未完全成功：{recovery_error:#}"
+            )));
+        }
         return Err(error);
     }
 
     if let Err(error) = set_install_url(&root, MANIFEST_URL) {
-        rollback(&root, previous_version.as_deref());
-        restore_install_info(install_info_backup);
+        if let Err(recovery_error) = recover_failed_update(
+            &root,
+            previous_version.as_deref(),
+            install_info_backup.as_ref(),
+        ) {
+            return Err(error.context(format!(
+                "恢复官方 Manifest URL 失败，回滚过程也未完全成功：{recovery_error:#}"
+            )));
+        }
         return Err(error);
     }
     if let Err(error) = verify_installed(&root, &manifest, expected_version) {
-        rollback(&root, previous_version.as_deref());
-        restore_install_info(install_info_backup);
+        if let Err(recovery_error) = recover_failed_update(
+            &root,
+            previous_version.as_deref(),
+            install_info_backup.as_ref(),
+        ) {
+            return Err(error.context(format!(
+                "新版本验证失败，回滚过程也未完全成功：{recovery_error:#}"
+            )));
+        }
         return Err(error);
+    }
+
+    // Restore the old version's metadata as soon as the new version is
+    // verified. A later GUI/health-check rollback must never reactivate a
+    // version whose install URL still points at the temporary loopback server.
+    if let Err(error) = restore_install_info(install_info_backup.as_ref()) {
+        if let Err(recovery_error) = recover_failed_update(
+            &root,
+            previous_version.as_deref(),
+            install_info_backup.as_ref(),
+        ) {
+            return Err(error.context(format!(
+                "旧版本安装记录恢复失败，回滚过程也未完全成功：{recovery_error:#}"
+            )));
+        }
+        return Err(error).context("旧版本安装记录恢复失败，已回滚到旧版本");
     }
     drop(server);
 
@@ -572,14 +704,23 @@ fn update_after_parent_exit(
     let mut gui_process = match Command::new(&gui).spawn() {
         Ok(process) => process,
         Err(error) => {
-            rollback(&root, previous_version.as_deref());
+            if let Err(rollback_error) = rollback(&root, previous_version.as_deref()) {
+                return Err(error).context(format!(
+                    "无法启动 Scoop 版本 GUI，且版本回滚失败：{rollback_error:#}"
+                ));
+            }
             return Err(error).context("无法启动 Scoop 版本 GUI");
         }
     };
     if let Err(error) = wait_for_backend(&mut gui_process, expected_version) {
         let _ = gui_process.kill();
-        rollback(&root, previous_version.as_deref());
+        let rollback_error = rollback(&root, previous_version.as_deref()).err();
         restart_legacy(&legacy_exe, autostart);
+        if let Some(rollback_error) = rollback_error {
+            return Err(error).context(format!(
+                "新 GUI 后台健康检查失败，且版本回滚失败：{rollback_error:#}"
+            ));
+        }
         return Err(error);
     }
 
@@ -601,8 +742,13 @@ fn update_after_parent_exit(
             run_cli(&cli, &["autostart", "disable"])
         };
         if let Err(error) = result {
-            rollback(&root, previous_version.as_deref());
+            let rollback_error = rollback(&root, previous_version.as_deref()).err();
             restart_legacy(&legacy_exe, autostart);
+            if let Some(rollback_error) = rollback_error {
+                return Err(error).context(format!(
+                    "恢复开机自启失败，且版本回滚失败：{rollback_error:#}"
+                ));
+            }
             return Err(error);
         }
     }
@@ -685,10 +831,100 @@ mod tests {
     use super::*;
 
     #[test]
+    fn http_request_line_uses_the_real_crlf_delimiter() {
+        assert!(has_http_request_line_terminator(
+            b"GET /manifest.json HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+        ));
+        assert!(!has_http_request_line_terminator(
+            b"GET /manifest.json HTTP/1.1\\r\\n"
+        ));
+    }
+
+    #[test]
+    fn interrupted_loopback_metadata_is_restored_to_the_official_url() {
+        let original = serde_json::json!({
+            "architecture": "64bit",
+            "url": "http://127.0.0.1:43122/1234/987654/tyut-keepalive.json"
+        });
+        let restored: Value = serde_json::from_slice(
+            &restore_install_info_bytes(&serde_json::to_vec(&original).unwrap()).unwrap()
+        ).unwrap();
+        assert_eq!(restored["url"].as_str(), Some(MANIFEST_URL));
+        assert_eq!(restored["architecture"].as_str(), Some("64bit"));
+    }
+
+    #[test]
+    fn scoop_no_junction_config_is_detected_and_portable_config_wins() {
+        let root = std::env::temp_dir().join(format!(
+            "tyut-scoop-config-test-{}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("config.json"), r#"{"NO_JUNCTION": true}"#).unwrap();
+        assert!(scoop_no_junction_enabled(&root));
+        fs::write(root.join("config.json"), r#"{"NO_JUNCTION": false}"#).unwrap();
+        assert!(!scoop_no_junction_enabled(&root));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn msi_product_code_must_be_a_guid() {
         assert!(is_msi_guid("{01234567-89AB-CDEF-0123-456789ABCDEF}"));
         assert!(!is_msi_guid("01234567-89AB-CDEF-0123-456789ABCDEF"));
         assert!(!is_msi_guid("{not-a-product-code}"));
+    }
+
+    #[test]
+    fn install_info_backup_is_pinned_to_the_original_version_directory() {
+        use std::process::Command;
+
+        let root = std::env::temp_dir().join(format!(
+            "tyut-scoop-junction-test-{}",
+            std::process::id()
+        ));
+        let app = app_root(&root);
+        let old_version = app.join("0.8.0");
+        let new_version = app.join("0.9.0");
+        let current = app.join("current");
+        fs::create_dir_all(&old_version).unwrap();
+        fs::create_dir_all(&new_version).unwrap();
+        fs::write(
+            old_version.join("scoop-install.json"),
+            serde_json::json!({"architecture":"64bit","url":MANIFEST_URL}).to_string(),
+        ).unwrap();
+        fs::write(
+            new_version.join("scoop-install.json"),
+            serde_json::json!({"architecture":"64bit","url":"https://example.org/v2.json"}).to_string(),
+        ).unwrap();
+
+        let create_junction = |target: &Path| {
+            let command = format!(
+                "mklink /J \\"{}\\" \\"{}\\"", current.display(), target.display()
+            );
+            let output = Command::new("cmd.exe").args(["/C", &command]).output().unwrap();
+            assert!(output.status.success(), "mklink failed: {}", String::from_utf8_lossy(&output.stderr));
+        };
+        create_junction(&old_version);
+        let backup = set_install_url(
+            &root,
+            "http://127.0.0.1:43122/1234/987654/tyut-keepalive.json",
+        ).unwrap();
+
+        let remove_junction = format!("rmdir \\"{}\\"", current.display());
+        let output = Command::new("cmd.exe").args(["/C", &remove_junction]).output().unwrap();
+        assert!(output.status.success(), "rmdir junction failed");
+        create_junction(&new_version);
+
+        restore_install_info(Some(&backup)).unwrap();
+        let old_info: Value = serde_json::from_slice(
+            &fs::read(old_version.join("scoop-install.json")).unwrap()
+        ).unwrap();
+        let new_info: Value = serde_json::from_slice(
+            &fs::read(new_version.join("scoop-install.json")).unwrap()
+        ).unwrap();
+        assert_eq!(old_info["url"].as_str(), Some(MANIFEST_URL));
+        assert_eq!(new_info["url"].as_str(), Some("https://example.org/v2.json"));
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
