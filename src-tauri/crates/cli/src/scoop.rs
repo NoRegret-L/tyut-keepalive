@@ -341,6 +341,15 @@ fn restore_scoop_config(backup: &ScoopConfigBackup) -> Result<()> {
     Ok(())
 }
 
+fn scoop_last_update_timestamp() -> String {
+    let local = jiff::Zoned::now().to_string();
+    local
+        .split('[')
+        .next()
+        .unwrap_or(&local)
+        .to_string()
+}
+
 fn suppress_scoop_core_update_at(path: PathBuf) -> Result<ScoopConfigBackup> {
     let original = match fs::read(&path) {
         Ok(bytes) => Some(bytes),
@@ -360,7 +369,7 @@ fn suppress_scoop_core_update_at(path: PathBuf) -> Result<ScoopConfigBackup> {
         "Scoop 配置必须是 JSON 对象：{}",
         path.display()
     );
-    config["last_update"] = Value::String(jiff::Timestamp::now().to_string());
+    config["last_update"] = Value::String(scoop_last_update_timestamp());
 
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
@@ -956,6 +965,16 @@ mod tests {
         fs::write(root.join("config.json"), r#"{"NO_JUNCTION": false}"#).unwrap();
         assert!(!scoop_no_junction_enabled(&root));
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn scoop_last_update_timestamp_uses_local_offset_without_zone_annotation() {
+        let timestamp = scoop_last_update_timestamp();
+        assert!(!timestamp.contains('['));
+        assert!(timestamp.parse::<jiff::Timestamp>().is_ok());
+        let offset = &timestamp[timestamp.len() - 6..];
+        assert!(offset.starts_with('+') || offset.starts_with('-'));
+        assert_eq!(&offset[3..4], ":");
     }
 
     #[test]
