@@ -294,11 +294,11 @@ fn config_bool(path: &Path, key: &str) -> bool {
         })
 }
 
-fn scoop_no_junction_enabled(root: &Path) -> bool {
+fn scoop_config_path(root: &Path) -> Result<PathBuf> {
     // Scoop's portable root config takes precedence over the user config.
     let portable_config = root.join("config.json");
     if portable_config.is_file() {
-        return config_bool(&portable_config, "NO_JUNCTION");
+        return Ok(portable_config);
     }
 
     let config_home = env::var_os("XDG_CONFIG_HOME")
@@ -306,10 +306,99 @@ fn scoop_no_junction_enabled(root: &Path) -> bool {
         .or_else(|| {
             env::var_os("USERPROFILE")
                 .map(|home| PathBuf::from(home).join(".config"))
-        });
-    config_home.is_some_and(|home| {
-        config_bool(&home.join("scoop").join("config.json"), "NO_JUNCTION")
-    })
+        })
+        .context("无法确定 Scoop 配置目录")?;
+    Ok(config_home.join("scoop").join("config.json"))
+}
+
+fn scoop_no_junction_enabled(root: &Path) -> bool {
+    scoop_config_path(root)
+        .map(|path| config_bool(&path, "NO_JUNCTION"))
+        .unwrap_or(false)
+}
+
+struct ScoopConfigBackup {
+    path: PathBuf,
+    original: Option<Vec<u8>>,
+}
+
+fn restore_scoop_config(backup: &ScoopConfigBackup) -> Result<()> {
+    match &backup.original {
+        Some(bytes) => {
+            fs::write(&backup.path, bytes)
+                .with_context(|| format!("无法恢复 Scoop 配置：{}", backup.path.display()))?;
+        }
+        None => match fs::remove_file(&backup.path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(error).with_context(|| {
+                    format!("无法移除临时 Scoop 配置：{}", backup.path.display())
+                });
+            }
+        },
+    }
+    Ok(())
+}
+
+fn suppress_scoop_core_update_at(path: PathBuf) -> Result<ScoopConfigBackup> {
+    let original = match fs::read(&path) {
+        Ok(bytes) => Some(bytes),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => {
+            return Err(error)
+                .with_context(|| format!("无法读取 Scoop 配置：{}", path.display()));
+        }
+    };
+    let mut config: Value = match original.as_deref() {
+        Some(bytes) => serde_json::from_slice(bytes)
+            .with_context(|| format!("Scoop 配置不是有效 JSON：{}", path.display()))?,
+        None => serde_json::json!({}),
+    };
+    ensure!(
+        config.is_object(),
+        "Scoop 配置必须是 JSON 对象：{}",
+        path.display()
+    );
+    config["last_update"] = Value::String(jiff::Timestamp::now().to_string());
+
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let backup = ScoopConfigBackup { path, original };
+    let bytes = serde_json::to_vec_pretty(&config)?;
+    if let Err(error) = fs::write(&backup.path, bytes) {
+        if let Err(restore_error) = restore_scoop_config(&backup) {
+            return Err(error).context(format!(
+                "临时写入 Scoop 配置失败，恢复原配置也失败：{restore_error:#}"
+            ));
+        }
+        return Err(error).context("无法临时抑制 Scoop Core 自动更新");
+    }
+    Ok(backup)
+}
+
+fn suppress_scoop_core_update(root: &Path) -> Result<ScoopConfigBackup> {
+    suppress_scoop_core_update_at(scoop_config_path(root)?)
+}
+
+fn run_scoop_app_update(root: &Path) -> Result<()> {
+    // Scoop's upstream update command also updates Scoop Core and syncs all
+    // buckets when LAST_UPDATE is older than three hours. Temporarily mark
+    // it recent so this operation only updates the requested application.
+    let backup = suppress_scoop_core_update(root)?;
+    let update_result = run_scoop(root, &["update".into(), APP.into()]);
+    let restore_result = restore_scoop_config(&backup);
+    match (update_result, restore_result) {
+        (Ok(()), Ok(())) => Ok(()),
+        (Err(update_error), Ok(())) => Err(update_error),
+        (Ok(()), Err(restore_error)) => {
+            Err(restore_error).context("Scoop 应用更新成功，但恢复用户配置失败")
+        }
+        (Err(update_error), Err(restore_error)) => Err(update_error).context(format!(
+            "Scoop 应用更新失败，恢复用户配置也失败：{restore_error:#}"
+        )),
+    }
 }
 
 fn is_local_manifest_url(url: &str) -> bool {
@@ -635,7 +724,7 @@ fn update_after_parent_exit(
 
     let update_result = if managed {
         log("使用已验证的本地清单执行 scoop update tyut-keepalive");
-        run_scoop(&root, &["update".into(), APP.into()])
+        run_scoop_app_update(&root)
     } else {
         log("使用已验证的本地清单执行 Scoop 首次安装");
         run_scoop(&root, &["install".into(), local_manifest_url])
@@ -860,11 +949,55 @@ mod tests {
             "tyut-scoop-config-test-{}",
             std::process::id()
         ));
+        let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
         fs::write(root.join("config.json"), r#"{"NO_JUNCTION": true}"#).unwrap();
         assert!(scoop_no_junction_enabled(&root));
         fs::write(root.join("config.json"), r#"{"NO_JUNCTION": false}"#).unwrap();
         assert!(!scoop_no_junction_enabled(&root));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn temporary_scoop_last_update_override_restores_existing_config() {
+        let root = std::env::temp_dir().join(format!(
+            "tyut-scoop-last-update-test-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let path = root.join("config.json");
+        let original = br#"{"no_junction":false,"show_update_log":false}"#.to_vec();
+        fs::write(&path, &original).unwrap();
+
+        let backup = suppress_scoop_core_update_at(path.clone()).unwrap();
+        let temporary: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert!(temporary["last_update"]
+            .as_str()
+            .unwrap()
+            .parse::<jiff::Timestamp>()
+            .is_ok());
+        assert_eq!(temporary["no_junction"].as_bool(), Some(false));
+
+        restore_scoop_config(&backup).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), original);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn temporary_scoop_last_update_override_removes_created_config() {
+        let root = std::env::temp_dir().join(format!(
+            "tyut-scoop-last-update-empty-test-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let path = root.join("config.json");
+
+        let backup = suppress_scoop_core_update_at(path.clone()).unwrap();
+        assert!(path.is_file());
+        restore_scoop_config(&backup).unwrap();
+        assert!(!path.exists());
         let _ = fs::remove_dir_all(&root);
     }
 
