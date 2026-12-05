@@ -71,7 +71,7 @@ function Set-ScoopLastUpdateStale {
     $configPath = Join-Path $env:XDG_CONFIG_HOME 'scoop\config.json'
     $config = [System.IO.File]::ReadAllText($configPath) | ConvertFrom-Json
     # Four hours exceeds Scoop upstream's three-hour Core update threshold.
-    $config | Add-Member -MemberType NoteProperty -Name 'last_update' -Value ([DateTime]::UtcNow.AddHours(-4).ToString('o')) -Force
+    $config | Add-Member -MemberType NoteProperty -Name 'last_update' -Value ([DateTime]::Now.AddHours(-4).ToString('o')) -Force
     Write-Utf8NoBom -Path $configPath -Content ($config | ConvertTo-Json -Depth 16)
 }
 
@@ -94,7 +94,7 @@ function Invoke-IsolatedScoopAppUpdate {
         } else {
             [pscustomobject]@{}
         }
-        $config | Add-Member -MemberType NoteProperty -Name 'last_update' -Value ([DateTime]::UtcNow.ToString('o')) -Force
+        $config | Add-Member -MemberType NoteProperty -Name 'last_update' -Value ([DateTime]::Now.ToString('o')) -Force
         $null = New-Item -ItemType Directory -Force -Path (Split-Path -Parent $configPath)
         Write-Utf8NoBom -Path $configPath -Content ($config | ConvertTo-Json -Depth 16)
         Invoke-ScoopCommand -ScoopArguments @('update', 'tyut-keepalive')
