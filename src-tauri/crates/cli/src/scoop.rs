@@ -922,21 +922,7 @@ mod tests {
             "http://127.0.0.1:43122/1234/987654/tyut-keepalive.json",
         ).unwrap();
 
-        let output = Command::new("powershell.exe")
-            .args([
-                "-NoProfile",
-                "-NonInteractive",
-                "-Command",
-                "Remove-Item -LiteralPath $env:TYUT_TEST_LINK -Force",
-            ])
-            .env("TYUT_TEST_LINK", &current)
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "junction removal failed: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+        fs::remove_dir(&current).unwrap();
         create_junction(&new_version);
 
         restore_install_info(Some(&backup)).unwrap();
