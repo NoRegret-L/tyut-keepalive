@@ -342,11 +342,8 @@ fn restore_scoop_config(backup: &ScoopConfigBackup) -> Result<()> {
 }
 
 fn scoop_last_update_timestamp() -> String {
-    let local = jiff::Zoned::now().to_string();
-    local
-        .split('[')
-        .next()
-        .unwrap_or(&local)
+    jiff::Zoned::now()
+        .strftime("%Y-%m-%dT%H:%M:%S%.7f%:z")
         .to_string()
 }
 
@@ -968,13 +965,18 @@ mod tests {
     }
 
     #[test]
-    fn scoop_last_update_timestamp_uses_local_offset_without_zone_annotation() {
+    fn scoop_last_update_timestamp_uses_local_offset_and_dotnet_precision() {
         let timestamp = scoop_last_update_timestamp();
         assert!(!timestamp.contains('['));
         assert!(timestamp.parse::<jiff::Timestamp>().is_ok());
+
         let offset = &timestamp[timestamp.len() - 6..];
         assert!(offset.starts_with('+') || offset.starts_with('-'));
         assert_eq!(&offset[3..4], ":");
+
+        let fraction = &timestamp[timestamp.len() - 13..timestamp.len() - 6];
+        assert_eq!(fraction.len(), 7);
+        assert!(fraction.chars().all(|digit| digit.is_ascii_digit()));
     }
 
     #[test]
