@@ -847,8 +847,9 @@ mod tests {
             "url": "http://127.0.0.1:43122/1234/987654/tyut-keepalive.json"
         });
         let restored: Value = serde_json::from_slice(
-            &restore_install_info_bytes(&serde_json::to_vec(&original).unwrap()).unwrap()
-        ).unwrap();
+            &restore_install_info_bytes(&serde_json::to_vec(&original).unwrap()).unwrap(),
+        )
+        .unwrap();
         assert_eq!(restored["url"].as_str(), Some(MANIFEST_URL));
         assert_eq!(restored["architecture"].as_str(), Some("64bit"));
     }
@@ -899,10 +900,19 @@ mod tests {
 
         let create_junction = |target: &Path| {
             let command = format!(
-                "mklink /J \\"{}\\" \\"{}\\"", current.display(), target.display()
+                "mklink /J \"{}\" \"{}\"",
+                current.display(),
+                target.display()
             );
-            let output = Command::new("cmd.exe").args(["/C", &command]).output().unwrap();
-            assert!(output.status.success(), "mklink failed: {}", String::from_utf8_lossy(&output.stderr));
+            let output = Command::new("cmd.exe")
+                .args(["/C", &command])
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "mklink failed: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
         };
         create_junction(&old_version);
         let backup = set_install_url(
@@ -910,18 +920,21 @@ mod tests {
             "http://127.0.0.1:43122/1234/987654/tyut-keepalive.json",
         ).unwrap();
 
-        let remove_junction = format!("rmdir \\"{}\\"", current.display());
-        let output = Command::new("cmd.exe").args(["/C", &remove_junction]).output().unwrap();
+        let remove_junction = format!("rmdir \"{}\"", current.display());
+        let output = Command::new("cmd.exe")
+            .args(["/C", &remove_junction])
+            .output()
+            .unwrap();
         assert!(output.status.success(), "rmdir junction failed");
         create_junction(&new_version);
 
         restore_install_info(Some(&backup)).unwrap();
-        let old_info: Value = serde_json::from_slice(
-            &fs::read(old_version.join("scoop-install.json")).unwrap()
-        ).unwrap();
-        let new_info: Value = serde_json::from_slice(
-            &fs::read(new_version.join("scoop-install.json")).unwrap()
-        ).unwrap();
+        let old_info: Value =
+            serde_json::from_slice(&fs::read(old_version.join("scoop-install.json")).unwrap())
+                .unwrap();
+        let new_info: Value =
+            serde_json::from_slice(&fs::read(new_version.join("scoop-install.json")).unwrap())
+                .unwrap();
         assert_eq!(old_info["url"].as_str(), Some(MANIFEST_URL));
         assert_eq!(new_info["url"].as_str(), Some("https://example.org/v2.json"));
         let _ = fs::remove_dir_all(&root);
