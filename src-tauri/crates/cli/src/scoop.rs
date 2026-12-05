@@ -809,6 +809,7 @@ fn update_after_parent_exit(
     };
     if let Err(error) = wait_for_backend(&mut gui_process, expected_version) {
         let _ = gui_process.kill();
+        let _ = gui_process.wait();
         let rollback_error = rollback(&root, previous_version.as_deref()).err();
         // The outer update() entry point owns the single legacy restart.
         if let Some(rollback_error) = rollback_error {
@@ -837,6 +838,8 @@ fn update_after_parent_exit(
             run_cli(&cli, &["autostart", "disable"])
         };
         if let Err(error) = result {
+            let _ = gui_process.kill();
+            let _ = gui_process.wait();
             let rollback_error = rollback(&root, previous_version.as_deref()).err();
             // The outer update() entry point owns the single legacy restart.
             if let Some(rollback_error) = rollback_error {
