@@ -810,7 +810,7 @@ fn update_after_parent_exit(
     if let Err(error) = wait_for_backend(&mut gui_process, expected_version) {
         let _ = gui_process.kill();
         let rollback_error = rollback(&root, previous_version.as_deref()).err();
-        restart_legacy(&legacy_exe, autostart);
+        // The outer update() entry point owns the single legacy restart.
         if let Some(rollback_error) = rollback_error {
             return Err(error).context(format!(
                 "新 GUI 后台健康检查失败，且版本回滚失败：{rollback_error:#}"
@@ -838,7 +838,7 @@ fn update_after_parent_exit(
         };
         if let Err(error) = result {
             let rollback_error = rollback(&root, previous_version.as_deref()).err();
-            restart_legacy(&legacy_exe, autostart);
+            // The outer update() entry point owns the single legacy restart.
             if let Some(rollback_error) = rollback_error {
                 return Err(error).context(format!(
                     "恢复开机自启失败，且版本回滚失败：{rollback_error:#}"
