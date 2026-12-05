@@ -899,18 +899,20 @@ mod tests {
         ).unwrap();
 
         let create_junction = |target: &Path| {
-            let command = format!(
-                "mklink /J \"{}\" \"{}\"",
-                current.display(),
-                target.display()
-            );
-            let output = Command::new("cmd.exe")
-                .args(["/C", &command])
+            let output = Command::new("powershell.exe")
+                .args([
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-Command",
+                    "New-Item -ItemType Junction -Path $env:TYUT_TEST_LINK -Target $env:TYUT_TEST_TARGET | Out-Null",
+                ])
+                .env("TYUT_TEST_LINK", &current)
+                .env("TYUT_TEST_TARGET", target)
                 .output()
                 .unwrap();
             assert!(
                 output.status.success(),
-                "mklink failed: {}",
+                "junction creation failed: {}",
                 String::from_utf8_lossy(&output.stderr)
             );
         };
@@ -920,12 +922,21 @@ mod tests {
             "http://127.0.0.1:43122/1234/987654/tyut-keepalive.json",
         ).unwrap();
 
-        let remove_junction = format!("rmdir \"{}\"", current.display());
-        let output = Command::new("cmd.exe")
-            .args(["/C", &remove_junction])
+        let output = Command::new("powershell.exe")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "Remove-Item -LiteralPath $env:TYUT_TEST_LINK -Force",
+            ])
+            .env("TYUT_TEST_LINK", &current)
             .output()
             .unwrap();
-        assert!(output.status.success(), "rmdir junction failed");
+        assert!(
+            output.status.success(),
+            "junction removal failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
         create_junction(&new_version);
 
         restore_install_info(Some(&backup)).unwrap();
