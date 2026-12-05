@@ -80,6 +80,10 @@ jobs:
           fi
       - name: Rust unit tests
         run: cargo test --manifest-path src-tauri/Cargo.toml --workspace --locked
+      - name: Verify upstream Scoop install/update behavior
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: scripts/test_scoop_upstream.ps1
       # In development only, use one macOS runner for both native profiles.
       # The actual link check is still mandatory, not replaced by cargo check.
       - name: Link macOS release binary (detect missing native symbols)
