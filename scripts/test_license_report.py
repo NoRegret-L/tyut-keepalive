@@ -3,6 +3,7 @@ import io
 from pathlib import Path
 import tarfile
 import tempfile
+import tomllib
 import unittest
 from stage_license_notices import report_sections, render_report, check_report, copy_crate_notices
 
@@ -11,6 +12,28 @@ def entry(ident, body, name="unicode-ident", version="1.0.27"):
             "used_by": [{"crate": {"name": name, "version": version}}]}
 
 class LicenseReportTests(unittest.TestCase):
+    def test_project_mpl_exceptions_follow_exact_workspace_versions(self):
+        root = Path(__file__).resolve().parent.parent
+        config = tomllib.loads((root / "src-tauri/deny.toml").read_text(encoding="utf-8"))
+        exceptions = {
+            item["crate"]: item["allow"]
+            for item in config["licenses"]["exceptions"]
+        }
+        manifests = [
+            root / "src-tauri/Cargo.toml",
+            root / "src-tauri/crates/core/Cargo.toml",
+            root / "src-tauri/crates/cli/Cargo.toml",
+            root / "src-tauri/crates/ipc/Cargo.toml",
+        ]
+        for manifest in manifests:
+            package = tomllib.loads(manifest.read_text(encoding="utf-8"))["package"]
+            selector = f'{package["name"]}@={package["version"]}'
+            self.assertEqual(exceptions.get(selector), ["MPL-2.0"], selector)
+            selectors_for_crate = [
+                key for key in exceptions if key.split("@", 1)[0] == package["name"]
+            ]
+            self.assertEqual(selectors_for_crate, [selector], package["name"])
+
     def test_delimiter_inside_original_notice(self):
         body = "Copyright example\n" + "=" * 70 + "\nOriginal notice continues"
         report = {"licenses": [entry("Unicode-3.0", body), entry("MIT", "MIT terms")]}
