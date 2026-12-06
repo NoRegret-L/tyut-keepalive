@@ -51,7 +51,6 @@ impl UpdateState {
 pub(crate) struct UpdateInfo {
     version: String,
     notes: String,
-    migration_required: bool,
     method: &'static str,
 }
 
@@ -165,73 +164,6 @@ async fn fetch_scoop_manifest() -> Result<(Vec<u8>, Value, String), String> {
     Ok((bytes.to_vec(), value, version))
 }
 
-#[cfg(windows)]
-fn path_is_within(path: &std::path::Path, root: &std::path::Path) -> bool {
-    let normalize = |value: &std::path::Path| {
-        value
-            .to_string_lossy()
-            .replace('/', "\\")
-            .trim_end_matches('\\')
-            .to_lowercase()
-    };
-    let path = normalize(path);
-    let root = normalize(root);
-    path == root || path.starts_with(&(root + "\\"))
-}
-
-#[cfg(windows)]
-fn scoop_root(executable: &std::path::Path) -> Option<std::path::PathBuf> {
-    use std::{env, path::PathBuf};
-    if let Some(root) = executable
-        .parent()
-        .and_then(std::path::Path::parent)
-        .and_then(std::path::Path::parent)
-        .and_then(std::path::Path::parent)
-    {
-        if root.join("apps").join("tyut-keepalive").is_dir() {
-            return Some(root.to_path_buf());
-        }
-    }
-    if let Some(root) = env::var_os("SCOOP") {
-        return Some(PathBuf::from(root));
-    }
-    if let Some(path) = env::var_os("PATH") {
-        for directory in env::split_paths(&path) {
-            if directory.join("scoop.ps1").is_file() {
-                if let Some(root) = directory.parent() {
-                    return Some(root.to_path_buf());
-                }
-            }
-        }
-    }
-    env::var_os("USERPROFILE").map(|home| PathBuf::from(home).join("scoop"))
-}
-
-#[cfg(windows)]
-fn scoop_managed() -> bool {
-    use std::fs;
-    let Ok(executable) = std::env::current_exe() else {
-        return false;
-    };
-    let Some(root) = scoop_root(&executable) else {
-        return false;
-    };
-    let app_root = root.join("apps").join("tyut-keepalive");
-    if !path_is_within(&executable, &app_root) {
-        return false;
-    }
-    let Some(directory) = executable.parent() else {
-        return false;
-    };
-    let info = ["scoop-install.json", "install.json"]
-        .iter()
-        .find_map(|name| fs::read(directory.join(name)).ok())
-        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
-    info.and_then(|value| value.get("url").and_then(Value::as_str).map(str::to_owned))
-        .as_deref()
-        == Some(SCOOP_MANIFEST_URL)
-}
-
 #[tauri::command]
 pub(crate) fn update_enabled(app: AppHandle) -> bool {
     enabled(&app)
@@ -254,8 +186,7 @@ pub(crate) async fn check_update(
     #[cfg(windows)]
     {
         let (_bytes, _manifest, version) = fetch_scoop_manifest().await?;
-        let migration_required = !scoop_managed();
-        if version == env!("CARGO_PKG_VERSION") && !migration_required {
+        if version == env!("CARGO_PKG_VERSION") {
             return Ok(None);
         }
         *state
@@ -263,15 +194,10 @@ pub(crate) async fn check_update(
             .lock()
             .map_err(|_| "更新状态不可用".to_string())? =
             Some(PendingUpdate::Scoop { version: version.clone() });
-        let notes = if migration_required {
-            "首次迁移到 Scoop：将自动安装 Scoop、迁移应用并保留现有凭据和配置。".to_string()
-        } else {
-            "将通过 Scoop 更新 TYUT Keepalive，不会更新其他已安装软件。".to_string()
-        };
+        let notes = "将通过 Scoop 更新 TYUT Keepalive，不会更新其他已安装软件。".to_string();
         return Ok(Some(UpdateInfo {
             version,
             notes,
-            migration_required,
             method: "scoop",
         }));
     }
@@ -294,7 +220,6 @@ pub(crate) async fn check_update(
         let info = UpdateInfo {
             version: update.version.clone(),
             notes: update.body.as_deref().unwrap_or("").chars().take(4000).collect(),
-            migration_required: false,
             method: "tauri",
         };
         *state
@@ -511,6 +436,19 @@ mod tests {
         assert!(state.enter().is_err());
         drop(guard);
         assert!(state.enter().is_ok());
+    }
+
+    #[test]
+    fn update_info_exposes_only_update_metadata() {
+        let info = UpdateInfo {
+            version: "0.9.1".into(),
+            notes: "通过 Scoop 更新".into(),
+            method: "scoop",
+        };
+        let value = serde_json::to_value(info).unwrap();
+        assert_eq!(value["version"], "0.9.1");
+        assert_eq!(value["method"], "scoop");
+        assert!(value.get("migrationRequired").is_none());
     }
 
     #[cfg(windows)]
