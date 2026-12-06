@@ -1,7 +1,9 @@
 name: Release
 on:
   push:
+    branches: ['v*']
     tags: ['v*']
+  create: {}
   workflow_dispatch:
 permissions:
   contents: read
@@ -14,7 +16,9 @@ env:
   APPIMAGE_EXTRACT_AND_RUN: '1'
 jobs:
   trust:
-    if: github.repository == 'NoRegret-L/tyut-keepalive' && github.ref_type == 'tag'
+    if: github.repository == 'NoRegret-L/tyut-keepalive' && (github.ref_type == 'tag' || (github.ref_type == 'branch' && startsWith(github.ref_name, 'v')))
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -30,6 +34,21 @@ jobs:
         run: |
           GITHUB_REF_NAME="$RELEASE_TAG" python scripts/check_security.py --release
           python -c 'import os; assert os.environ.get("TAURI_SIGNING_PRIVATE_KEY_PASSWORD"), "missing signing key password"'
+      - name: Create exact release tag from a versioned release branch
+        if: github.ref_type == 'branch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\\.[0-9]+\\.[0-9]+$ ]]
+          if gh api "repos/$GH_REPO/commits/$RELEASE_TAG" >/dev/null 2>&1; then
+            test "$(gh api "repos/$GH_REPO/commits/$RELEASE_TAG" --jq .sha)" = "$SOURCE_SHA"
+          else
+            gh api --method POST "repos/$GH_REPO/git/refs" -f ref="refs/tags/$RELEASE_TAG" -f sha="$SOURCE_SHA"
+          fi
+          test "$(gh api "repos/$GH_REPO/commits/$RELEASE_TAG" --jq .sha)" = "$SOURCE_SHA"
   verify:
     strategy:
       fail-fast: false
@@ -384,7 +403,7 @@ jobs:
           name: signed-release-candidate-${{ github.sha }}
           path: release-output/
           if-no-files-found: error
-      - name: Create or refresh verified draft (never auto-publish)
+      - name: Publish only after signed assets are verified
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -394,7 +413,7 @@ jobs:
           set -euo pipefail
           test "$GH_REPO" = NoRegret-L/tyut-keepalive
           test "$(gh api "repos/$GH_REPO/commits/$RELEASE_TAG" --jq .sha)" = "$SOURCE_SHA"
-          notes="CLI-first signed release: Windows Scoop GUI + Rust CLI (MSI retained for legacy migration), macOS GUI + CLI, Linux CLI only. Scoop manifest and package are signed and hash-verified. Physical-device installation smoke tests are not included in this automated build. Source: $SOURCE_SHA"
+          notes="CLI-first signed release: Windows/macOS GUI + Rust CLI; Linux CLI only. Windows MSI-to-Scoop migration is best-effort: the previous MSI is retained until the new GUI and backend pass health checks; if MSI cleanup or autostart transfer fails, manual cleanup or re-enabling autostart may be required. If a Scoop update is forcibly interrupted during its junction swap, recovery may require scoop reset tyut-keepalive@<version>. Package signatures and SHA256 checks are verified in CI. Physical-device installation smoke tests are not included. Source: $SOURCE_SHA"
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             test "$(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft)" = true
             body="$(gh release view "$RELEASE_TAG" --json body --jq .body)"
@@ -418,3 +437,6 @@ jobs:
           mkdir "$RUNNER_TEMP/remote-draft"
           gh release download "$RELEASE_TAG" --dir "$RUNNER_TEMP/remote-draft"
           diff -qr release-output "$RUNNER_TEMP/remote-draft"
+          gh release edit "$RELEASE_TAG" --draft=false --latest
+          test "$(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft)" = false
+          test -n "$(gh release view "$RELEASE_TAG" --json publishedAt --jq .publishedAt)"
