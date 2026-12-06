@@ -1,26 +1,26 @@
 {
-  "basis": "PR #7 run 46003276461 artifact 15198353949; conditional approval reported for NoRegret-L and Code-famer-horse; v0.6.0/v0.7.0 reuse only identical locked third-party package identities. Application MPL-2.0 per PR #8. Distribution acceptance remains pending.",
+  "basis": "Conditional application MPL-2.0 approval reported for NoRegret-L and Code-famer-horse in PR #8. v0.9.0 updates first-party package version identities while retaining the same MPL-2.0 licensing terms. Third-party package approvals remain pinned to the exact versions recorded below. Distribution acceptance remains pending.",
   "application": {
     "name": "tyut-keepalive",
-    "version": "0.8.0",
+    "version": "0.9.0",
     "license": "MPL-2.0"
   },
   "application_components": [
     {
       "name": "tyut-keepalive-core",
-      "version": "0.8.0",
+      "version": "0.9.0",
       "license": "MPL-2.0",
       "manifest": "src-tauri/crates/core/Cargo.toml"
     },
     {
       "name": "tyut-keepalive-cli",
-      "version": "0.8.0",
+      "version": "0.9.0",
       "license": "MPL-2.0",
       "manifest": "src-tauri/crates/cli/Cargo.toml"
     },
     {
       "name": "tyut-keepalive-ipc",
-      "version": "0.8.0",
+      "version": "0.9.0",
       "license": "MPL-2.0",
       "manifest": "src-tauri/crates/ipc/Cargo.toml"
     }
