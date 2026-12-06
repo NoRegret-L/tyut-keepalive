@@ -3,7 +3,7 @@ on:
   push:
     branches: ['v*']
     tags: ['v*']
-  create: {}
+# Versioned refs are covered by push; create would launch a duplicate build for the same new ref.
   workflow_dispatch:
 permissions:
   contents: read
