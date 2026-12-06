@@ -152,8 +152,17 @@ jobs:
           assert "v" + cfg["version"] == os.environ["RELEASE_TAG"] and cfg["identifier"] == "com.tyut.keepalive"
           assert cfg["bundle"]["createUpdaterArtifacts"] is False
           assert cfg["plugins"]["updater"]["pubkey"]
-          assert json.loads(pathlib.Path("package.json").read_text(encoding="utf-8"))["version"] == cfg["version"]
-          assert tomllib.loads((root / "Cargo.toml").read_text(encoding="utf-8"))["package"]["version"] == cfg["version"]
+          version = cfg["version"]
+          assert json.loads(pathlib.Path("package.json").read_text(encoding="utf-8"))["version"] == version
+          package_lock = json.loads(pathlib.Path("package-lock.json").read_text(encoding="utf-8"))
+          assert package_lock["version"] == version and package_lock["packages"][""]["version"] == version
+          crate_manifests = [root / "Cargo.toml", root / "crates/cli/Cargo.toml", root / "crates/core/Cargo.toml", root / "crates/ipc/Cargo.toml"]
+          for manifest in crate_manifests:
+              assert tomllib.loads(manifest.read_text(encoding="utf-8"))["package"]["version"] == version, manifest
+          cargo_lock = tomllib.loads((root / "Cargo.lock").read_text(encoding="utf-8"))
+          package_names = {"tyut-keepalive", "tyut-keepalive-cli", "tyut-keepalive-core", "tyut-keepalive-ipc"}
+          locked_versions = {package["name"]: package["version"] for package in cargo_lock["package"] if package["name"] in package_names}
+          assert locked_versions == {name: version for name in package_names}, locked_versions
           folder = root / "license-evidence"
           assert json.loads((folder / "SOURCE-ACCESS.json").read_text(encoding="utf-8"))["commit"] == os.environ["SOURCE_SHA"]
           expected = {}
@@ -385,10 +394,14 @@ jobs:
           test "$(gh api "repos/$GH_REPO/commits/$RELEASE_TAG" --jq .sha)" = "$SOURCE_SHA"
           notes="CLI-first signed release: Windows Scoop GUI + Rust CLI (MSI retained for legacy migration), macOS GUI + CLI, Linux CLI only. Scoop manifest and package are signed and hash-verified. Physical-device installation smoke tests are not included in this automated build. Source: $SOURCE_SHA"
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            test "$RELEASE_TAG" = "v0.8.0"
             test "$(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft)" = true
             body="$(gh release view "$RELEASE_TAG" --json body --jq .body)"
-            if [[ "$body" != *"Source: $EXPECTED_PREVIOUS_SOURCE_SHA"* && "$body" != *"Source: $SOURCE_SHA"* ]]; then
+            if [[ "$RELEASE_TAG" == "v0.8.0" ]]; then
+              if [[ "$body" != *"Source: $EXPECTED_PREVIOUS_SOURCE_SHA"* && "$body" != *"Source: $SOURCE_SHA"* ]]; then
+                echo "Refusing to overwrite a v0.8.0 draft from an unexpected source commit"
+                exit 1
+              fi
+            elif [[ "$body" != *"Source: $SOURCE_SHA"* ]]; then
               echo "Refusing to overwrite a draft from an unexpected source commit"
               exit 1
             fi
