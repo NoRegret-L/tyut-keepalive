@@ -153,6 +153,8 @@ jobs:
           assert cfg["bundle"]["createUpdaterArtifacts"] is False
           assert cfg["plugins"]["updater"]["pubkey"]
           version = cfg["version"]
+          test_config = json.loads((root / "tauri.test.conf.json").read_text(encoding="utf-8"))
+          assert test_config["version"] == version
           assert json.loads(pathlib.Path("package.json").read_text(encoding="utf-8"))["version"] == version
           package_lock = json.loads(pathlib.Path("package-lock.json").read_text(encoding="utf-8"))
           assert package_lock["version"] == version and package_lock["packages"][""]["version"] == version
