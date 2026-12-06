@@ -1,7 +1,7 @@
 {
   "name": "tyut-keepalive",
   "private": true,
-  "version": "0.8.0",
+  "version": "0.9.0",
   "license": "MPL-2.0",
   "scripts": { "tauri": "tauri", "check:html": "python scripts/check_html.py" },
   "devDependencies": { "@tauri-apps/cli": "^2" },
