@@ -2,6 +2,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { normalizeTheme, readTheme, saveTheme, describeState, addHistory, HISTORY_LIMIT, keepaliveControls, filterHistory, diagnosticReport, countdownFrame, nextTaskFrame, shouldTickSchedule, updateProperty } from "../dist/ui-state.js";
 
 test("theme supports three modes and handles corrupt preferences", () => {
@@ -123,4 +124,14 @@ test("unchanged UI properties do not trigger DOM writes", () => {
   assert.equal(updateProperty(el,"textContent","离线"),true);
   assert.equal(updateProperty(el,"textContent","离线"),false);
   assert.equal(writes,1);
+});
+
+test("About page presents a normal update action without migration UI", () => {
+  const main = readFileSync(new URL("../dist/main.js", import.meta.url), "utf8");
+  const html = readFileSync(new URL("../dist/index.html", import.meta.url), "utf8");
+  assert.match(main, /"发现新版 v" \+ pendingUpdate\.version/);
+  assert.match(main, /"将通过 Scoop 更新到 v" \+ version/);
+  assert.doesNotMatch(main, /migrationRequired|迁移/);
+  assert.match(html, /id="installUpdate" class="primary" type="button" disabled>更新应用/);
+  assert.doesNotMatch(html, /迁移/);
 });
