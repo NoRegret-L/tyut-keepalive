@@ -1,7 +1,7 @@
 {
   "productName": "TYUT Keepalive Test",
   "mainBinaryName": "tyut-keepalive-test",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "identifier": "com.tyut.keepalive.test",
   "build": {
     "frontendDist": "../dist-test"
