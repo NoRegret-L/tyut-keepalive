@@ -5,7 +5,7 @@ import tarfile
 import tempfile
 import tomllib
 import unittest
-from stage_license_notices import report_sections, render_report, check_report, copy_crate_notices
+from stage_license_notices import report_sections, render_report, check_report, copy_crate_notices, policy_entries
 
 def entry(ident, body, name="unicode-ident", version="1.0.27"):
     return {"id": ident, "name": ident, "text": body,
@@ -15,24 +15,26 @@ class LicenseReportTests(unittest.TestCase):
     def test_project_mpl_exceptions_follow_exact_workspace_versions(self):
         root = Path(__file__).resolve().parent.parent
         config = tomllib.loads((root / "src-tauri/deny.toml").read_text(encoding="utf-8"))
-        exceptions = {
-            item["crate"]: item["allow"]
-            for item in config["licenses"]["exceptions"]
-        }
+        approval = json.loads((root / "src-tauri/license-approvals.json").read_text(encoding="utf-8"))
+        policy_entries(config, approval)
         manifests = [
             root / "src-tauri/Cargo.toml",
             root / "src-tauri/crates/core/Cargo.toml",
             root / "src-tauri/crates/cli/Cargo.toml",
             root / "src-tauri/crates/ipc/Cargo.toml",
         ]
+        approved = [
+            approval["application"],
+            *approval.get("application_components", []),
+        ]
+        approved_by_name = {item["name"]: item for item in approved}
         for manifest in manifests:
             package = tomllib.loads(manifest.read_text(encoding="utf-8"))["package"]
-            selector = f'{package["name"]}@={package["version"]}'
-            self.assertEqual(exceptions.get(selector), ["MPL-2.0"], selector)
-            selectors_for_crate = [
-                key for key in exceptions if key.split("@", 1)[0] == package["name"]
-            ]
-            self.assertEqual(selectors_for_crate, [selector], package["name"])
+            record = approved_by_name[package["name"]]
+            self.assertEqual(
+                (record["name"], record["version"], record["license"]),
+                (package["name"], package["version"], package["license"]),
+            )
 
     def test_delimiter_inside_original_notice(self):
         body = "Copyright example\n" + "=" * 70 + "\nOriginal notice continues"
