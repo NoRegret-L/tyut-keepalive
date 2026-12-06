@@ -43,8 +43,19 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$RELEASE_TAG" =~ ^v[0-9]+[.][0-9]+[.][0-9]+$ ]]
+          resolve_tag_commit() {
+            local tag_ref object_type object_sha
+            tag_ref="$(gh api "repos/$GH_REPO/git/ref/tags/$RELEASE_TAG")"
+            object_type="$(jq -r '.object.type' <<< "$tag_ref")"
+            object_sha="$(jq -r '.object.sha' <<< "$tag_ref")"
+            if [[ "$object_type" == "tag" ]]; then
+              gh api "repos/$GH_REPO/git/tags/$object_sha" --jq .object.sha
+            else
+              printf '%s\n' "$object_sha"
+            fi
+          }
           if gh api "repos/$GH_REPO/git/ref/tags/$RELEASE_TAG" >/dev/null 2>&1; then
-            existing_sha="$(gh api "repos/$GH_REPO/commits/$RELEASE_TAG" --jq .sha)"
+            existing_sha="$(resolve_tag_commit)"
             if [[ "$existing_sha" != "$SOURCE_SHA" ]]; then
               release_status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' --header "Authorization: Bearer $GH_TOKEN" --header "Accept: application/vnd.github+json" "https://api.github.com/repos/$GH_REPO/releases/tags/$RELEASE_TAG")"
               if [[ "$release_status" != "404" ]]; then
@@ -56,7 +67,7 @@ jobs:
           else
             gh api --method POST "repos/$GH_REPO/git/refs" -f ref="refs/tags/$RELEASE_TAG" -f sha="$SOURCE_SHA"
           fi
-          test "$(gh api "repos/$GH_REPO/commits/$RELEASE_TAG" --jq .sha)" = "$SOURCE_SHA"
+          test "$(resolve_tag_commit)" = "$SOURCE_SHA"
   verify:
     strategy:
       fail-fast: false
@@ -420,7 +431,14 @@ jobs:
         run: |
           set -euo pipefail
           test "$GH_REPO" = NoRegret-L/tyut-keepalive
-          test "$(gh api "repos/$GH_REPO/commits/$RELEASE_TAG" --jq .sha)" = "$SOURCE_SHA"
+          tag_ref="$(gh api "repos/$GH_REPO/git/ref/tags/$RELEASE_TAG")"
+          tag_type="$(jq -r '.object.type' <<< "$tag_ref")"
+          tag_object_sha="$(jq -r '.object.sha' <<< "$tag_ref")"
+          if [[ "$tag_type" == "tag" ]]; then
+            test "$(gh api "repos/$GH_REPO/git/tags/$tag_object_sha" --jq .object.sha)" = "$SOURCE_SHA"
+          else
+            test "$tag_object_sha" = "$SOURCE_SHA"
+          fi
           notes="CLI-first signed release: Windows/macOS GUI + Rust CLI; Linux CLI only. Windows MSI-to-Scoop migration is best-effort: the previous MSI is retained until the new GUI and backend pass health checks; if MSI cleanup or autostart transfer fails, manual cleanup or re-enabling autostart may be required. If a Scoop update is forcibly interrupted during its junction swap, recovery may require scoop reset tyut-keepalive@<version>. Package signatures and SHA256 checks are verified in CI. Physical-device installation smoke tests are not included. Source: $SOURCE_SHA"
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             test "$(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft)" = true
