@@ -439,7 +439,7 @@ jobs:
           else
             test "$tag_object_sha" = "$SOURCE_SHA"
           fi
-          notes="CLI-first signed release: Windows/macOS GUI + Rust CLI; Linux CLI only. Windows MSI-to-Scoop migration is best-effort: the previous MSI is retained until the new GUI and backend pass health checks; if MSI cleanup or autostart transfer fails, manual cleanup or re-enabling autostart may be required. If a Scoop update is forcibly interrupted during its junction swap, recovery may require scoop reset tyut-keepalive@<version>. Package signatures and SHA256 checks are verified in CI. Physical-device installation smoke tests are not included. Source: $SOURCE_SHA"
+          notes="CLI-first signed release: Windows/macOS GUI + Rust CLI; Linux CLI only. Windows GUI updates are app-scoped through the official Scoop manifest; Scoop is bootstrapped for the current user when absent, and unrelated Scoop apps are not updated. If a Scoop update is forcibly interrupted during its junction swap, recovery may require scoop reset tyut-keepalive@<version>. Package signatures and SHA256 checks are verified in CI. Physical-device installation smoke tests are not included. Source: $SOURCE_SHA"
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             test "$(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft)" = true
             body="$(gh release view "$RELEASE_TAG" --json body --jq .body)"
