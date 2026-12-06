@@ -2,7 +2,7 @@
 
 太原理工大学校园网自动认证与保活工具，采用原生 Rust CLI 后台与 Tauri 2 GUI 客户端。官方仓库：[NoRegret-L/tyut-keepalive](https://github.com/NoRegret-L/tyut-keepalive)。
 
-> CLI-first 开发版本正在验收，已发布版本以 Releases 为准。Windows/macOS 提供 GUI 与独立 CLI；Linux 仅提供 CLI。
+> CLI-first 正式版本以 Releases 页面为准。Windows/macOS 提供 GUI 与独立 CLI；Linux 仅提供 CLI。
 
 ## 安装与使用
 
@@ -16,14 +16,11 @@
 scoop install https://github.com/NoRegret-L/tyut-keepalive/releases/latest/download/tyut-keepalive.json
 ```
 
-也可以从旧版 MSI 启动应用，在「关于应用」中点击「开始更新 / 迁移」。应用会在当前用户范围安装 Scoop，通过官方签名清单和 SHA256 校验后迁移 GUI 与 Rust CLI。只有新版 GUI 启动且后台服务健康检查通过后，才会安排清理旧 MSI。迁移失败会尝试恢复旧版；账号、系统凭据库和应用数据目录不会作为迁移目标被删除。
-
-后续应用内更新仅执行 `scoop update tyut-keepalive`，不会批量更新其他 Scoop 应用。MSI 资产在迁移过渡期保留，用于旧版本升级到支持 Scoop 的版本。
-注意：已经安装的 v0.8.0 MSI 不包含 Scoop 迁移代码，需先通过旧版签名更新器升级到包含迁移功能的桥接版本，再点击一次「开始更新 / 迁移」。之后的新版本即可直接由 Scoop 管理。
+应用内更新通过官方签名 Scoop 清单执行，仅更新 `tyut-keepalive`，不会批量更新其他 Scoop 软件。若当前用户尚未安装 Scoop，更新辅助进程会通过官方安装脚本安装并配置 Scoop。更新会保留账号、系统凭据库、应用数据目录和后台自启设置；新版本通过后台健康检查后才会完成切换。
 
 | 平台 | 计划提供的安装包 | 注意事项 |
 | --- | --- | --- |
-| Windows x64 | Scoop（GUI + Rust CLI）；独立 CLI ZIP | 推荐通过应用内更新按钮自动安装/迁移 Scoop；需要 WebView2 |
+| Windows x64 | Scoop（GUI + Rust CLI）；独立 CLI ZIP | 应用内更新仅更新本应用；需要 WebView2 |
 | macOS Universal（Intel / Apple Silicon） | DMG（内置 CLI）或独立 CLI tar.gz | 拖入应用程序目录；实际兼容性和系统签名仍需验证 |
 | Linux x64 | CLI tar.gz | Ubuntu 20.04 / GLIBC 2.31 为 CI 基线；不需要 WebView |
 
