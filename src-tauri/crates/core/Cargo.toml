@@ -1,6 +1,6 @@
 [package]
 name = "tyut-keepalive-core"
-version = "0.9.1"
+version = "0.9.2"
 edition = "2021"
 license = "MPL-2.0"
 publish = false
@@ -21,7 +21,7 @@ regex = "1"
 reqwest = { version = "0.13", default-features = false, features = ["blocking", "cookies", "query", "rustls"] }
 keyring = { version = "3.6.3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = "1.0.157"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # Already locked via IPC; used for effective UID and no-follow file opens.

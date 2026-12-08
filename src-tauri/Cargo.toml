@@ -1,6 +1,6 @@
 [package]
 name = "tyut-keepalive"
-version = "0.9.1"
+version = "0.9.2"
 edition = "2021"
 license = "MPL-2.0"
 description = "TYUT campus network auto-login (Tauri desktop)"
@@ -34,7 +34,7 @@ anyhow = "1"
 base64 = "0.22"
 reqwest = { version = "0.13", default-features = false, features = ["blocking", "cookies", "query", "rustls"] }
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = "1.0.157"
 
 # Temporary upstream 0.1.0 fix; remove when a corrected release is available.
 [patch.crates-io]
