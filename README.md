@@ -4,44 +4,89 @@
 
 > CLI-first 正式版本以 Releases 页面为准。Windows/macOS 提供 GUI 与独立 CLI；Linux 仅提供 CLI。
 
-## 安装与使用
+## 安装
 
-从官方 [Releases](https://github.com/NoRegret-L/tyut-keepalive/releases) 下载实际已发布的对应平台安装包。旧版发布资产的名称可能不同，不要把开发分支当成已发布安装包。
+下载入口：[最新正式版本（Releases）](https://github.com/NoRegret-L/tyut-keepalive/releases/latest)。
 
-### Windows（Scoop，默认方式）
+| 系统 | 推荐安装方式 | 可用版本 |
+| --- | --- | --- |
+| Windows 10/11 x64 | Scoop | GUI + CLI / 独立 CLI |
+| Linux x64（Ubuntu 20.04 及以上为兼容性基线） | tar.gz | CLI |
+| macOS（Intel / Apple Silicon） | DMG | GUI + CLI / 独立 CLI |
 
-首次安装可先安装官方 Scoop，再安装应用：
+### Windows：Scoop
+
+使用普通 PowerShell（不需要管理员权限）。如果尚未安装 [Scoop](https://scoop.sh/)，先运行：
+
+```powershell
+Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope CurrentUser
+Invoke-RestMethod -Uri https://get.scoop.sh | Invoke-Expression
+```
+
+安装 TYUT Keepalive：
 
 ```powershell
 scoop install https://github.com/NoRegret-L/tyut-keepalive/releases/latest/download/tyut-keepalive.json
 ```
 
-应用内更新通过官方签名 Scoop 清单执行，仅更新 `tyut-keepalive`，不会批量更新其他 Scoop 软件。若当前用户尚未安装 Scoop，更新辅助进程会通过官方安装脚本安装并配置 Scoop。更新会保留账号、系统凭据库、应用数据目录和后台自启设置；新版本通过后台健康检查后才会完成切换。
+从开始菜单打开 TYUT Keepalive，输入校园网账号和密码。更新使用应用内的更新按钮，仅更新本应用。
 
-| 平台 | 计划提供的安装包 | 注意事项 |
-| --- | --- | --- |
-| Windows x64 | Scoop（GUI + Rust CLI）；独立 CLI ZIP | 应用内更新仅更新本应用；需要 WebView2 |
-| macOS Universal（Intel / Apple Silicon） | DMG（内置 CLI）或独立 CLI tar.gz | 拖入应用程序目录；实际兼容性和系统签名仍需验证 |
-| Linux x64 | CLI tar.gz | Ubuntu 20.04 / GLIBC 2.31 为 CI 基线；不需要 WebView |
+也可以从 Releases 下载 `.msi` 安装 GUI，或下载 `TYUT-Keepalive-CLI-v*-windows-x64.zip` 使用独立 CLI（解压后将所在目录加入 PATH）。GUI 需要 Microsoft Edge WebView2 Runtime。
 
-1. 打开应用，在连接设置中输入校园网账号和密码，保存凭据。
-2. 概览页查看实时状态、最近检测和认证时间、观测中断及在线时长。
-3. 设置页可切换浅色、深色及系统主题，开启自启和系统通知（通知默认关闭）。
-4. 关闭窗口会隐藏至托盘；无托盘时降级为最小化。彻底退出才结束后台服务，自启需单独关闭。
-5. 暂停保活不会注销当前网络，且仅对本次运行有效；唤醒和网络变化不会自动解除暂停。密码被拒绝后自动重试停止。
+### Linux：CLI 压缩包
 
-### 独立 CLI
+从 Releases 下载 `TYUT-Keepalive-CLI-v*-linux-x64.tar.gz`。在下载目录执行（以下以 v0.9.2 为例，其他版本替换文件名）：
+
+```bash
+mkdir -p ~/.local/bin ~/.local/opt/tyut-keepalive-cli
+tar -xzf TYUT-Keepalive-CLI-v0.9.2-linux-x64.tar.gz -C ~/.local/opt/tyut-keepalive-cli
+install -m 755 ~/.local/opt/tyut-keepalive-cli/tyut-keepalive-cli ~/.local/bin/tyut-keepalive-cli
+export PATH="$HOME/.local/bin:$PATH"
+```
+
+将最后一行加入 `~/.bashrc`（Bash）或对应 Shell 的启动配置，使 PATH 永久生效。无需 sudo，无需桌面环境或解锁密钥库。
+
+### macOS：DMG
+
+从 Releases 下载 `TYUT.Keepalive_*_universal.dmg`，打开后将 TYUT Keepalive 拖入「应用程序」，再启动并设置校园网账号密码。Intel 和 Apple Silicon 使用同一个安装包。更新使用应用内的更新按钮。
+
+如果只需要 CLI，下载 `TYUT-Keepalive-CLI-v*-macos-universal.tar.gz`，在下载目录执行：
+
+```bash
+mkdir -p ~/.local/bin ~/.local/opt/tyut-keepalive-cli
+tar -xzf TYUT-Keepalive-CLI-v0.9.2-macos-universal.tar.gz -C ~/.local/opt/tyut-keepalive-cli
+install -m 755 ~/.local/opt/tyut-keepalive-cli/tyut-keepalive-cli ~/.local/bin/tyut-keepalive-cli
+export PATH="$HOME/.local/bin:$PATH"
+```
+
+其他版本替换压缩包文件名；将最后一行加入 `~/.zshrc`（Zsh）或对应 Shell 的启动配置。
+
+> 当前正式发布暂未提供 APT 软件包或 Homebrew Formula；不要使用尚未配置的 apt/brew 安装命令。
+
+## 使用
+
+GUI：打开应用，在连接设置中保存账号密码即可。可在设置页启用自启和通知，关闭窗口默认隐藏至托盘。
+
+CLI：首次配置并启动（Windows、Linux、macOS 通用）：
+
 ```sh
 tyut-keepalive-cli setup
 tyut-keepalive-cli start
-tyut-keepalive-cli status --json
-tyut-keepalive-cli pause
-tyut-keepalive-cli resume
-tyut-keepalive-cli dns list
 tyut-keepalive-cli autostart enable
-tyut-keepalive-cli stop
+tyut-keepalive-cli status --json
 ```
-Linux 默认使用应用私有持久化凭据文件，不依赖 Secret Service 或桌面会话解锁。不要 sudo 运行。升级后若账号未配置，直接运行 `tyut-keepalive-cli setup` 一次即可，不需要解锁旧密钥库。升级前退出旧 GUI；旧版 Linux DEB/AppImage 自启需手动关闭。独立 CLI 与 GUI 共用用户数据、服务及凭据，不要并行运行旧版独立后台。
+
+常用命令：
+
+| 命令 | 功能 |
+| --- | --- |
+| `tyut-keepalive-cli status` | 查看状态 |
+| `tyut-keepalive-cli pause` / `resume` | 暂停 / 恢复保活 |
+| `tyut-keepalive-cli logs` | 查看日志 |
+| `tyut-keepalive-cli stop` | 停止后台 |
+| `tyut-keepalive-cli autostart disable` | 关闭自启 |
+
+升级独立 CLI 前先停止旧后台，并按下文「签名更新」验证新压缩包后替换可执行文件。Linux 从旧版本升级后如账号未配置，重新执行一次 `setup` 即可；凭据使用本地私有文件保存（非加密），无需手动解锁旧密钥库。GUI 与 CLI 共用后台，不要同时运行旧版独立后台。
 
 ## 日志、凭据与安全
 
