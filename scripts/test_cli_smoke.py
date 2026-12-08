@@ -59,4 +59,47 @@ with tempfile.TemporaryDirectory() as directory:
     finally:
         run("stop")
     assert run("status", check=False).returncode != 0
+
+    # No keyring is available. Pause before saving synthetic credentials to
+    # prevent a login request; on restart no real credentials are used.
+    def serve(requests):
+        with subprocess.Popen([binary, "serve"], env=env, stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                              text=True) as process:
+            try:
+                out, err = process.communicate("".join(json.dumps(
+                    {"version": 1, "request": r}) + "\n" for r in requests), timeout=45)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.communicate()
+                raise
+            assert process.returncode == 0, err
+        replies = [json.loads(line) for line in out.splitlines()]
+        assert len(replies) == len(requests) and all(r["ok"] for r in replies), replies
+        return [r["data"] for r in replies]
+
+    data = Path(directory) / "com.tyut.keepalive"
+    path = data / "credentials" / "credentials.json"
+    account = "synthetic-fixture"
+    password = "not-a-real-campus-password"
+    first = serve([{"command": "pause"},
+                   {"command": "setup", "account": account, "password": password},
+                   {"command": "status"}, {"command": "shutdown"}])
+    assert first[2]["account"] == "s****re"
+    assert path.stat().st_mode & 0o777 == 0o600
+    assert path.parent.stat().st_mode & 0o777 == 0o700
+    # Restart in a fresh process with the same XDG data directory and no
+    # Secret Service. Pause immediately; only synthetic fixture data is used.
+    second = serve([{"command": "pause"}, {"command": "status"},
+                    {"command": "shutdown"}])
+    assert second[1]["account"] == "s****re"
+    # Clear through a new CLI process while no daemon is running.
+    run("clear")
+    assert not path.exists()
+    # DNS-list is a scheduler round trip: it cannot complete before startup
+    # has loaded credentials. Status alone can observe Initializing.
+    final = serve([{"command": "dns-list"}, {"command": "status"},
+                   {"command": "shutdown"}])
+    assert final[1]["state"] == "need-setup", final[1]
+    assert final[1]["account"] == "未配置", final[1]
 print("Native CLI smoke passed; no real campus credentials or network login used.")

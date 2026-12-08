@@ -36,6 +36,7 @@ const MAX_REQUEST_BYTES: usize = 64 * 1024;
 const HELP: &str = "TYUT Keepalive Rust CLI (development)\n\
   setup              设置账号和密码（隐藏密码）\n\
   clear              删除已保存凭据\n\
+  migrate-credentials / clear-legacy-credentials  Linux 显式迁移/清除旧密钥库\n\
   dns list           显示校园 DNS\n\
   dns set [IP ...]   设置 DNS，空列表使用系统 DNS\n\
   run                前台自动保活（Ctrl+C 退出）\n\
@@ -311,19 +312,40 @@ fn main_result() -> Result<()> {
             eprint!("校园网账号："); io::stderr().flush()?;
             let mut account = String::new();
             io::stdin().read_line(&mut account)?;
-            let password = rpassword::prompt_password("校园网密码：")?;
+            #[cfg(target_os = "linux")]
+            eprintln!("Linux 凭据保存为当前用户独占文件（非加密），无需解锁系统密钥库。");
+            let password = rpassword::prompt_password("校园网密码：").context("无法从终端读取密码")?;
             if ipc::status().is_ok() {
                 ipc::call(json!({"command":"setup","account":account.trim(),"password":password}))?;
             } else {
                 let _lease = ServiceLock::acquire(&dir)?;
                 credentials::save(&dir.join("config.enc"), &encoded(&account, &password)?)?;
             }
+            #[cfg(target_os = "linux")]
+            println!("凭据已保存到本地私有文件。");
+            #[cfg(not(target_os = "linux"))]
             println!("凭据已保存到系统凭据库。");
         }
         ["clear"] => {
             if ipc::status().is_ok() { ipc::call(json!({"command":"clear"}))?; }
             else { let _lease = ServiceLock::acquire(&dir)?; credentials::clear(&dir.join("config.enc"))?; }
             println!("凭据已清除。");
+            #[cfg(target_os = "linux")]
+            eprintln!("如曾使用旧版本，旧系统密钥库记录不会自动删除或恢复；可执行 clear-legacy-credentials 清除。");
+        }
+        #[cfg(target_os = "linux")]
+        ["migrate-credentials"] => {
+            let _lease = ServiceLock::acquire(&dir)?;
+            eprintln!("显式迁移旧密钥库，可能要求解锁；本地文件使用权限保护而非加密。");
+            credentials::migrate_native(&dir.join("config.enc"))?;
+            println!("旧凭据已迁移到本地私有文件。");
+        }
+        #[cfg(target_os = "linux")]
+        ["clear-legacy-credentials"] => {
+            let _lease = ServiceLock::acquire(&dir)?;
+            eprintln!("清除旧密钥库记录，可能要求解锁；不影响当前本地凭据。");
+            credentials::clear_native()?;
+            println!("旧密钥库记录已清除。");
         }
         ["dns", "list"] => {
             let value = if ipc::status().is_ok() { ipc::call(json!({"command":"dns-list"}))? }
