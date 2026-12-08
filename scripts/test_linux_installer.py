@@ -17,10 +17,10 @@ KEY = re.search(r"public_key='([^']+)'", SCRIPT).group(1)
 
 CLI = """#!/usr/bin/env bash
 case "$1" in
- --version) echo "tyut-keepalive-cli VERSION" ;;
- status) if [[ -f "$HOME/running" ]]; then printf '{"appVersion":"VERSION"}\\n'; else exit 1; fi ;;
+ --version) echo "tyut-keepalive-cli @VERSION@" ;;
+ status) if [[ -f "$HOME/running" ]]; then printf '{"appVersion":"@VERSION@"}\\n'; else exit 1; fi ;;
  stop) rm -f "$HOME/running" ;;
- start) if [[ "VERSION" == "${FAIL_VERSION:-}" ]]; then exit 1; fi; touch "$HOME/running" ;;
+ start) if [[ "@VERSION@" == "${FAIL_VERSION:-}" ]]; then exit 1; fi; touch "$HOME/running" ;;
  *) exit 1 ;;
 esac
 """
@@ -71,7 +71,7 @@ class InstallerTests(unittest.TestCase):
         archive = self.fixtures / name
         with tarfile.open(archive, "w:gz") as tar:
             for filename, data, mode in [
-                ("tyut-keepalive-cli", CLI.replace("VERSION", version).encode(), 0o755),
+                ("tyut-keepalive-cli", CLI.replace("@VERSION@", version).encode(), 0o755),
                 ("LICENSE", b"test license", 0o644),
                 ("licenses/NOTICE", b"test notice", 0o644),
             ]:
@@ -141,6 +141,36 @@ class InstallerTests(unittest.TestCase):
         self.env["TEST_TAG"] = "v0.9.2"
         self.run_installer(ok=False)
         self.assertEqual(self.version(), "tyut-keepalive-cli 0.9.3")
+
+    def test_systemd_upgrade_preserves_launch_mode(self):
+        self.run_installer()
+        self.executable(self.mock / "systemctl", """#!/usr/bin/env bash
+case "$2" in
+ show)
+    case "$4" in
+     -p) case "$5" in
+        ExecStart) printf '{ path=%s ; argv[]=daemon ; }\\n' "$HOME/.local/bin/tyut-keepalive-cli" ;;
+        ActiveState) if [[ -f "$HOME/running" ]]; then echo active; else echo inactive; fi ;;
+     esac ;;
+    esac ;;
+ stop) rm -f "$HOME/running" ;;
+ start) "$HOME/.local/bin/tyut-keepalive-cli" start ;;
+ *) exit 1 ;;
+esac
+""")
+        (self.home / "running").touch()
+        self.make_release("0.9.3")
+        self.env["TEST_TAG"] = "v0.9.3"
+        self.run_installer()
+        self.assertEqual(self.version(), "tyut-keepalive-cli 0.9.3")
+        self.assertTrue((self.home / "running").exists())
+
+    def test_truncated_stream_does_not_install(self):
+        truncated = self.script.split('main "$@"')[0]
+        result = subprocess.run(["bash"], input=truncated, text=True,
+                                env=self.env, capture_output=True, timeout=5)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(self.target.exists())
 
     def test_refuse_held_service_lock(self):
         self.run_installer()

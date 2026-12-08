@@ -127,8 +127,7 @@ main() (
 import sys
 from pathlib import Path
 lines = Path(sys.argv[1]).read_text(encoding="ascii").splitlines()
-comments = [line.removeprefix("trusted comment: ") if hasattr(line, "removeprefix")
-            else line[len("trusted comment: "):]
+comments = [line[len("trusted comment: "):]
             for line in lines if line.startswith("trusted comment: ")]
 if len(comments) != 1:
     raise SystemExit("签名缺少唯一可信注释")

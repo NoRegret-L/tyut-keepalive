@@ -40,8 +40,10 @@ jobs:
           python scripts/test_scoop_manifest.py
       - name: Verify Linux online installer with real signatures (offline fixtures)
         run: |
-          sudo apt-get update
-          sudo apt-get install -y minisign
+          if ! command -v minisign >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y minisign
+          fi
           bash -n install.sh
           python scripts/test_linux_installer.py
   unit:
