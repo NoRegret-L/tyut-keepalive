@@ -1,26 +1,26 @@
 {
-  "basis": "Conditional application MPL-2.0 approval reported for NoRegret-L and Code-famer-horse in PR #8. v0.9.1 updates first-party package version identities while retaining the same MPL-2.0 licensing terms. Third-party package approvals remain pinned to the exact versions recorded below. Distribution acceptance remains pending.",
+  "basis": "Conditional application MPL-2.0 approval reported for NoRegret-L and Code-famer-horse in PR #8. v0.9.2 updates first-party package version identities while retaining the same MPL-2.0 licensing terms. Third-party package approvals remain pinned to the exact versions recorded below. Distribution acceptance remains pending.",
   "application": {
     "name": "tyut-keepalive",
-    "version": "0.9.1",
+    "version": "0.9.2",
     "license": "MPL-2.0"
   },
   "application_components": [
     {
       "name": "tyut-keepalive-core",
-      "version": "0.9.1",
+      "version": "0.9.2",
       "license": "MPL-2.0",
       "manifest": "src-tauri/crates/core/Cargo.toml"
     },
     {
       "name": "tyut-keepalive-cli",
-      "version": "0.9.1",
+      "version": "0.9.2",
       "license": "MPL-2.0",
       "manifest": "src-tauri/crates/cli/Cargo.toml"
     },
     {
       "name": "tyut-keepalive-ipc",
-      "version": "0.9.1",
+      "version": "0.9.2",
       "license": "MPL-2.0",
       "manifest": "src-tauri/crates/ipc/Cargo.toml"
     }

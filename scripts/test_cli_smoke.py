@@ -96,6 +96,10 @@ with tempfile.TemporaryDirectory() as directory:
     # Clear through a new CLI process while no daemon is running.
     run("clear")
     assert not path.exists()
-    final = serve([{"command": "status"}, {"command": "shutdown"}])
-    assert final[0]["state"] == "need-setup"
+    # DNS-list is a scheduler round trip: it cannot complete before startup
+    # has loaded credentials. Status alone can observe Initializing.
+    final = serve([{"command": "dns-list"}, {"command": "status"},
+                   {"command": "shutdown"}])
+    assert final[1]["state"] == "need-setup", final[1]
+    assert final[1]["account"] == "未配置", final[1]
 print("Native CLI smoke passed; no real campus credentials or network login used.")
