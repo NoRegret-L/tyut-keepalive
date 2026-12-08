@@ -38,6 +38,12 @@ jobs:
           python scripts/check_glib_backport.py
           python scripts/test_release_checks.py
           python scripts/test_scoop_manifest.py
+      - name: Verify Linux online installer with real signatures (offline fixtures)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y minisign
+          bash -n install.sh
+          python scripts/test_linux_installer.py
   unit:
     if: ${{ !startsWith(inputs.os, 'ubuntu-') }}
     runs-on: ${{ inputs.os }}

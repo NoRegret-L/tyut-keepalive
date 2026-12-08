@@ -11,7 +11,7 @@
 | 系统 | 推荐安装方式 | 可用版本 |
 | --- | --- | --- |
 | Windows 10/11 x64 | Scoop | GUI + CLI / 独立 CLI |
-| Linux x64（Ubuntu 20.04 及以上为兼容性基线） | tar.gz | CLI |
+| Linux x64（Ubuntu 20.04 及以上为兼容性基线） | 在线安装脚本 | CLI |
 | macOS（Intel / Apple Silicon） | DMG | GUI + CLI / 独立 CLI |
 
 ### Windows：Scoop
@@ -33,18 +33,26 @@ scoop install https://github.com/NoRegret-L/tyut-keepalive/releases/latest/downl
 
 也可以从 Releases 下载 `.msi` 安装 GUI，或下载 `TYUT-Keepalive-CLI-v*-windows-x64.zip` 使用独立 CLI（解压后将所在目录加入 PATH）。GUI 需要 Microsoft Edge WebView2 Runtime。
 
-### Linux：CLI 压缩包
+### Linux：在线安装（推荐）
 
-从 Releases 下载 `TYUT-Keepalive-CLI-v*-linux-x64.tar.gz`。在下载目录执行（以下以 v0.9.2 为例，其他版本替换文件名）：
+在普通用户终端执行：
 
 ```bash
-mkdir -p ~/.local/bin ~/.local/opt/tyut-keepalive-cli
-tar -xzf TYUT-Keepalive-CLI-v0.9.2-linux-x64.tar.gz -C ~/.local/opt/tyut-keepalive-cli
-install -m 755 ~/.local/opt/tyut-keepalive-cli/tyut-keepalive-cli ~/.local/bin/tyut-keepalive-cli
-export PATH="$HOME/.local/bin:$PATH"
+curl --proto '=https' -fsSL https://raw.githubusercontent.com/NoRegret-L/tyut-keepalive/main/install.sh | bash
 ```
 
-将最后一行加入 `~/.bashrc`（Bash）或对应 Shell 的启动配置，使 PATH 永久生效。无需 sudo，无需桌面环境或解锁密钥库。
+首次安装需要 `curl`、`python3` 和 `minisign`（Ubuntu/Debian 缺少时可执行 `sudo apt install curl python3 minisign`，无需新增软件源）。已有 CLI 升级可复用内置验签，无需 Minisign。安装器本身不需要 sudo。
+
+自动下载并验证最新正式版，安装至 `~/.local/bin/tyut-keepalive-cli`，保留账号及配置。Bash/Zsh 新终端自动使用配置的 PATH；当前终端如未找到命令，执行：
+
+```bash
+export PATH="$HOME/.local/bin:$PATH"
+tyut-keepalive-cli --version
+```
+
+再次执行同一安装命令即可升级：先验证签名，再停止、替换并恢复原有后台；健康检查失败时尝试恢复旧程序。首次安装不会自动登录或启用自启。
+
+离线安装：从 Releases 下载 `TYUT-Keepalive-CLI-v*-linux-x64.tar.gz` 及同名 `.sig`，验证后解压安装。仅支持 Linux x64，无需桌面环境或解锁密钥库。
 
 ### macOS：DMG
 
@@ -86,7 +94,7 @@ tyut-keepalive-cli status --json
 | `tyut-keepalive-cli stop` | 停止后台 |
 | `tyut-keepalive-cli autostart disable` | 关闭自启 |
 
-升级独立 CLI 前先停止旧后台，并按下文「签名更新」验证新压缩包后替换可执行文件。Linux 从旧版本升级后如账号未配置，重新执行一次 `setup` 即可；凭据使用本地私有文件保存（非加密），无需手动解锁旧密钥库。GUI 与 CLI 共用后台，不要同时运行旧版独立后台。
+Linux 使用上方在线安装命令即可升级；其他平台独立 CLI 手动升级前先停止旧后台，并按下文「签名更新」验证新压缩包。Linux 从旧版本升级后如账号未配置，重新执行一次 `setup` 即可；凭据使用本地私有文件保存（非加密），无需手动解锁旧密钥库。GUI 与 CLI 共用后台，不要同时运行旧版独立后台。
 
 ## 日志、凭据与安全
 
