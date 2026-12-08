@@ -41,12 +41,13 @@ tyut-keepalive-cli dns list
 tyut-keepalive-cli autostart enable
 tyut-keepalive-cli stop
 ```
-Linux 使用当前用户的 Secret Service，需可用的 D-Bus 用户会话和已解锁的密钥库。不要 sudo 运行。升级前退出旧 GUI；旧版 Linux DEB/AppImage 自启需手动关闭。独立 CLI 与 GUI 共用用户数据、服务及凭据，不要并行运行旧版独立后台。
+Linux 默认使用应用私有持久化凭据文件，不依赖 Secret Service 或桌面会话解锁。不要 sudo 运行。升级后若账号未配置，直接运行 `tyut-keepalive-cli setup` 一次即可，不需要解锁旧密钥库。升级前退出旧 GUI；旧版 Linux DEB/AppImage 自启需手动关闭。独立 CLI 与 GUI 共用用户数据、服务及凭据，不要并行运行旧版独立后台。
 
 ## 日志、凭据与安全
 
-- 凭据保存在系统密钥库：Windows Credential Manager、macOS Keychain、Linux Secret Service。旧版应用数据目录中的 config.enc 在安全迁移并校验成功后删除；不会在迁移失败时自动回退到不安全存储。
-- 凭据清除失败时保存不含秘密的清除标记，阻止下次启动自动使用未删除的凭据；再次清除或明确保存新凭据可恢复。若应用数据目录本身不可写，无法保证标记落盘，需手工确认密钥库记录。
+- Windows/macOS 继续使用 Credential Manager / Keychain，并保持旧版迁移机制。Linux 凭据保存在 `${XDG_DATA_HOME:-$HOME/.local/share}/com.tyut.keepalive/credentials/credentials.json`（目录 700、文件 600），检查所有权及符号链接，原子写入并同步磁盘。**Linux 文件未加密**：协议 XOR 可逆，同用户进程、root 或可读取磁盘/备份的主体可能读取凭据；如需静态加密请使用系统磁盘加密。此设计允许无人值守重启恢复，不需要系统密钥库。Linux 不会自动读取旧 Secret Service 或 config.enc。
+- Linux 旧凭据可在停止后台后显式执行 `tyut-keepalive-cli migrate-credentials`（可能要求解锁旧密钥库）；若本地已有记录则拒绝覆盖。默认也可直接 setup，无须迁移。新文件持久化且回读成功后才尝试删除旧密钥库记录。若直接 setup 或迁移清除失败，旧密钥库记录可能保留；停止后台后可单独运行 `tyut-keepalive-cli clear-legacy-credentials` 清理。正常 `clear` 仅清除当前本地记录及旧 config.enc，不访问旧密钥库，且不会自动恢复旧记录。
+- 凭据清除失败时保存不含秘密的清除标记，阻止下次启动自动使用未删除的凭据；再次清除或明确保存新凭据可恢复。若应用数据目录本身不可写，无法保证标记落盘。
 - 日志位于 Tauri 应用数据目录的 telemetry 子目录；两个约 1 MiB 的 JSONL 文件轮转，界面显示最近 200 条。日志不保存账号、密码、IP、MAC 或认证请求 URL。
 - 统计是程序的网络观察结果，不等于校方服务器的登录会话统计。HTTPS 204 双端点探测仅证明特定服务可达，可能受校园网放行规则或外部服务故障影响。Linux 电源监听依赖 systemd-logind。
 - 后端统一处理网络变化、休眠、暂停和恢复，防止并发认证及过期任务结果覆盖状态。
