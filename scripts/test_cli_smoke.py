@@ -88,7 +88,11 @@ with tempfile.TemporaryDirectory() as directory:
     assert first[2]["account"] == "s****re"
     assert path.stat().st_mode & 0o777 == 0o600
     assert path.parent.stat().st_mode & 0o777 == 0o700
-    # The core unit test independently exercises re-opening the store.
+    # Restart in a fresh process with the same XDG data directory and no
+    # Secret Service. Pause immediately; only synthetic fixture data is used.
+    second = serve([{"command": "pause"}, {"command": "status"},
+                    {"command": "shutdown"}])
+    assert second[1]["account"] == "s****re"
     # Clear through a new CLI process while no daemon is running.
     run("clear")
     assert not path.exists()
