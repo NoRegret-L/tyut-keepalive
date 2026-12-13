@@ -23,13 +23,13 @@ export const config = {
         autoInstallTauriDriver: true,
         autoDownloadEdgeDriver: true,
         captureBackendLogs: true,
-        captureFrontendLogs: true,
         logLevel: "info"
       }
     ]
   ],
   framework: "mocha",
   reporters: ["spec"],
+  outputDir: process.env.TYUT_E2E_LOG_DIR || "./logs",
   mochaOpts: {
     ui: "bdd",
     timeout: 120000
