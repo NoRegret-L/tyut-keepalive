@@ -12,6 +12,9 @@ p = argparse.ArgumentParser()
 p.add_argument("--target", required=True, choices=["x86_64-pc-windows-msvc", "universal-apple-darwin", "x86_64-unknown-linux-gnu"])
 p.add_argument("--config", type=Path)
 p.add_argument("--test-build", action="store_true")
+p.add_argument("--scoop-e2e", action="store_true", help="Build the disposable Windows Scoop lifecycle test helper")
+if p.get_default("test-build") and p.get_default("scoop-e2e"):
+    p.error("--test-build and --scoop-e2e are mutually exclusive")
 a = p.parse_args()
 targets = ["aarch64-apple-darwin", "x86_64-apple-darwin"] if a.target == "universal-apple-darwin" else [a.target]
 extension = ".exe" if "windows" in a.target else ""
@@ -22,7 +25,9 @@ sources = []
 for target in targets:
     command = ["cargo", "build", "--manifest-path", str(TAURI / "Cargo.toml"), "-p", name,
                "--release", "--locked", "--target", target]
-    if a.test_build:
+    if a.scoop_e2e:
+        command += ["--features", "scoop-e2e"]
+    elif a.test_build:
         command += ["--features", "test-build"]
     subprocess.run(command, check=True, cwd=ROOT)
     source = TAURI / "target" / target / "release" / (name + extension)
