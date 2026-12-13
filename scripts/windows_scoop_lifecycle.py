@@ -673,6 +673,10 @@ def main() -> None:
                 ["taskkill.exe", "/F", "/IM", "tyut-keepalive.exe", "/T"],
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False,
             )
+            subprocess.run(
+                ["taskkill.exe", "/F", "/IM", "tyut-keepalive-cli.exe", "/T"],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False,
+            )
         except Exception as error:
             print("Cleanup warning:", error, flush=True)
 
