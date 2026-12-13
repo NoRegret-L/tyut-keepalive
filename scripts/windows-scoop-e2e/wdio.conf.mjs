@@ -11,6 +11,7 @@ export const config = {
   capabilities: [
     {
       browserName: "tauri",
+      unhandledPromptBehavior: "ignore",
       "tauri:options": { application }
     }
   ],
