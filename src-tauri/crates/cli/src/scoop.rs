@@ -1237,14 +1237,16 @@ mod tests {
             &root,
             Some("0.9.1"),
             Some(&backup),
-            || {
+            || -> Result<()> {
                 run_scoop(&root, &["update".into(), APP.into()])?;
                 bail!("simulated installed payload verification failure")
             },
         )
         .unwrap_err();
 
-        assert!(format!("{error:#}").contains("simulated installed payload verification failure"));
+        assert!(
+            format!("{error:#}").contains("simulated installed payload verification failure")
+        );
         assert_eq!(
             fs::read_to_string(&log).unwrap(),
             "update tyut-keepalive\nreset tyut-keepalive@0.9.1\n"
@@ -1257,7 +1259,7 @@ mod tests {
     fn failed_gui_startup_rolls_back_previous_version() {
         let (root, log) = fake_scoop_root("gui-startup-failure", &[]);
 
-        let error = rollback_on_failure(&root, Some("0.9.1"), || {
+        let error = rollback_on_failure(&root, Some("0.9.1"), || -> Result<()> {
             bail!("simulated GUI startup failure")
         })
         .unwrap_err();
