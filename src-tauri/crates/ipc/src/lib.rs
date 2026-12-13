@@ -12,7 +12,34 @@ use std::{fs, io::{BufRead, BufReader, Read, Write}, net::{Ipv4Addr, SocketAddr,
 mod identity;
 pub use identity::{APP_DISPLAY_NAME, APP_IDENTIFIER, TEST_BUILD};
 pub const VERSION: u32 = 1;
-const MAX_REQUEST: usize = 64 * 1024;
+pub const MAX_REQUEST_BYTES: usize = 64 * 1024;
+
+/// Commands shared by the GUI, CLI and authenticated local IPC server.
+/// Intentionally has no Debug implementation because Setup carries a password.
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "command", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum Command {
+    Status, Telemetry, DnsList, DnsSet { servers: Vec<String> },
+    Reconnect, Pause, Resume, Setup { account: String, password: String },
+    Clear, Notifications { enabled: bool }, Shutdown, Suspend, Wake,
+    AutostartStatus, AutostartSet { enabled: bool },
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StdioRequest {
+    version: u32,
+    request: Command,
+}
+
+/// Decode the versioned JSONL request used by the CLI's private stdio mode.
+/// Parse errors are deliberately generic so request credentials are never echoed.
+pub fn decode_request(bytes: &[u8]) -> Result<Command> {
+    let request: StdioRequest =
+        serde_json::from_slice(bytes).map_err(|_| anyhow!("请求格式无效"))?;
+    ensure!(request.version == VERSION, "IPC 协议版本不匹配");
+    Ok(request.request)
+}
 const MAX_RESPONSE: usize = 1024 * 1024;
 const MAX_DESCRIPTOR: u64 = 16 * 1024;
 const IO_TIMEOUT: Duration = Duration::from_secs(30);
@@ -121,22 +148,23 @@ fn client_config(endpoint: &Endpoint) -> Result<ClientConfig> {
         .with_protocol_versions(&[&rustls::version::TLS13])?
         .with_root_certificates(roots).with_no_client_auth())
 }
-pub fn call_at(dir: &Path, request: Value) -> Result<Value> {
+pub fn call_at(dir: &Path, request: Command) -> Result<Value> {
     let endpoint = descriptor(dir).context("后台服务未启动或端点不可用")?;
     let socket = TcpStream::connect_timeout(&SocketAddr::from((Ipv4Addr::LOCALHOST, endpoint.port)), Duration::from_secs(2))?;
     socket.set_read_timeout(Some(IO_TIMEOUT))?;
     socket.set_write_timeout(Some(IO_TIMEOUT))?;
     let conn = ClientConnection::new(Arc::new(client_config(&endpoint)?), ServerName::try_from("localhost")?)?;
     let mut stream = StreamOwned::new(conn, socket);
-    write_json(&mut stream, &Envelope { token: endpoint.token, version: VERSION, request }, MAX_REQUEST)?;
+    let request = serde_json::to_value(request)?;
+    write_json(&mut stream, &Envelope { token: endpoint.token, version: VERSION, request }, MAX_REQUEST_BYTES)?;
     let raw = line(&mut BufReader::new(&mut stream), MAX_RESPONSE)?;
     let response: Value = serde_json::from_slice(&raw).map_err(|_| anyhow!("IPC 响应无效"))?;
     ensure!(response["version"] == VERSION, "IPC 协议不匹配");
     if response["ok"] == true { Ok(response["data"].clone()) }
     else { Err(anyhow!("{}", response["error"].as_str().unwrap_or("后台操作失败"))) }
 }
-pub fn call(request: Value) -> Result<Value> { call_at(&data_dir()?, request) }
-pub fn status() -> Result<Value> { call(json!({"command":"status"})) }
+pub fn call(request: Command) -> Result<Value> { call_at(&data_dir()?, request) }
+pub fn status() -> Result<Value> { call(Command::Status) }
 
 pub fn ensure_running(executable: &Path) -> Result<Value> {
     if let Ok(value) = status() {
@@ -211,14 +239,14 @@ pub mod server {
         }
         /// One bounded request per connection; only authenticated requests
         /// may enter the serial command dispatcher.
-        pub fn accept(&self, mut dispatch: impl FnMut(Value) -> (Result<Value>, bool)) -> Result<bool> {
+        pub fn accept(&self, mut dispatch: impl FnMut(Result<Command>) -> (Result<Value>, bool)) -> Result<bool> {
             let (socket, _) = self.listener.accept()?;
             socket.set_read_timeout(Some(IO_TIMEOUT))?;
             socket.set_write_timeout(Some(IO_TIMEOUT))?;
             let conn = ServerConnection::new(self.config.clone())?;
             let mut stream = StreamOwned::new(conn, socket);
             let request = (|| -> Result<Value> {
-                let raw = line(&mut BufReader::new(&mut stream), MAX_REQUEST)?;
+                let raw = line(&mut BufReader::new(&mut stream), MAX_REQUEST_BYTES)?;
                 let message: Envelope = serde_json::from_slice(&raw).map_err(|_| anyhow!("IPC 请求无效"))?;
                 ensure!(message.version == VERSION, "IPC 协议不匹配");
                 #[allow(deprecated)]
@@ -226,7 +254,12 @@ pub mod server {
                     .map_err(|_| anyhow!("IPC 认证失败"))?;
                 Ok(message.request)
             })();
-            let (result, stop) = match request { Ok(value) => dispatch(value), Err(_) => return Ok(false) };
+            let command = match request {
+                Ok(value) => serde_json::from_value::<Command>(value)
+                    .map_err(|_| anyhow!("IPC 请求无效")),
+                Err(_) => return Ok(false),
+            };
+            let (result, stop) = dispatch(command);
             let response = match result {
                 Ok(data) => json!({"version": VERSION, "ok": true, "data": data}),
                 Err(error) => json!({"version": VERSION, "ok": false, "error": error.to_string()}),
@@ -234,6 +267,44 @@ pub mod server {
             let _ = write_json(&mut stream, &response, MAX_RESPONSE);
             Ok(stop)
         }
+    }
+}
+
+
+#[cfg(test)]
+mod protocol_tests {
+    use super::*;
+
+    #[test]
+    fn command_wire_format_is_stable_and_rejects_unknown_fields() {
+        let value = serde_json::to_value(Command::DnsSet {
+            servers: vec!["223.5.5.5".to_string()],
+        }).unwrap();
+        assert_eq!(value, json!({
+            "command": "dns-set",
+            "servers": ["223.5.5.5"]
+        }));
+        assert!(serde_json::from_value::<Command>(json!({
+            "command": "dns-set",
+            "servers": ["223.5.5.5"],
+            "unexpected": true
+        })).is_err());
+    }
+
+    #[test]
+    fn stdio_decoder_checks_version_without_echoing_credentials() {
+        assert!(matches!(
+            decode_request(br#"{"version":1,"request":{"command":"status"}}"#),
+            Ok(Command::Status)
+        ));
+        assert!(decode_request(br#"{"version":2,"request":{"command":"status"}}"#).is_err());
+        let error = match decode_request(
+            br#"{"version":1,"request":{"command":"setup","account":"secret-account"}}"#
+        ) {
+            Ok(_) => panic!("invalid setup request was accepted"),
+            Err(error) => error,
+        };
+        assert!(!error.to_string().contains("secret-account"));
     }
 }
 
@@ -246,10 +317,12 @@ mod tests {
         for _ in 0..2 {
             let server = server::Server::bind(dir.path()).unwrap();
             let handle = std::thread::spawn(move || {
-                assert!(server.accept(|request| (Ok(request), true)).unwrap());
+                assert!(server.accept(|request| {
+                    (request.and_then(|command| serde_json::to_value(command).map_err(anyhow::Error::from)), true)
+                }).unwrap());
             });
-            let request = json!({"command":"status"});
-            assert_eq!(call_at(dir.path(), request.clone()).unwrap(), request);
+            let response = call_at(dir.path(), Command::Status).unwrap();
+            assert_eq!(response, json!({"command":"status"}));
             handle.join().unwrap();
         }
     }
@@ -264,7 +337,7 @@ mod tests {
         let handle = std::thread::spawn(move || {
             assert!(!server.accept(|_| panic!("unauthorized dispatch")).unwrap());
         });
-        assert!(call_at(dir.path(), json!({"command":"status"})).is_err());
+        assert!(call_at(dir.path(), Command::Status).is_err());
         handle.join().unwrap();
     }
 }
