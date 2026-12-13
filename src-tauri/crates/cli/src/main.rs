@@ -14,6 +14,9 @@ mod error;
 mod power;
 mod update;
 #[cfg(windows)]
+#[path = "../../../src/update_policy.rs"]
+mod update_policy;
+#[cfg(windows)]
 mod scoop;
 use std::{
     io::{self, BufRead, IsTerminal, Read, Write},

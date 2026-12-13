@@ -3,6 +3,8 @@
 mod commands;
 mod state;
 mod tray;
+#[cfg(windows)]
+mod update_policy;
 mod updates;
 pub(crate) use tyut_keepalive_ipc::{log, APP_IDENTIFIER, APP_DISPLAY_NAME, TEST_BUILD};
 use tauri::Manager;
