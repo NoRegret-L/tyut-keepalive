@@ -18,6 +18,18 @@ const ALLOWED_FIELDS: [&str; 9] = [
     "notes",
 ];
 
+#[cfg(feature = "scoop-e2e")]
+fn is_scoop_e2e_asset_url(url: &str, version: &str) -> bool {
+    let Some(rest) = url.strip_prefix("http://127.0.0.1:") else {
+        return false;
+    };
+    let Some((port, path)) = rest.split_once('/') else {
+        return false;
+    };
+    port.parse::<u16>().is_ok_and(|port| port != 0)
+        && path == format!("TYUT-Keepalive-GUI-v{version}-windows-x64.zip")
+}
+
 fn stable_version(value: &str) -> Option<(u64, u64, u64)> {
     let mut parts = value.split('.');
     let major = parts.next()?.parse().ok()?;
@@ -77,7 +89,19 @@ pub fn validate_scoop_manifest(
     let expected_url = format!(
         "https://github.com/NoRegret-L/tyut-keepalive/releases/download/v{version}/{asset}"
     );
-    if value.get("url").and_then(Value::as_str) != Some(expected_url.as_str()) {
+    let url = value.get("url").and_then(Value::as_str);
+    let trusted_url = url == Some(expected_url.as_str())
+        || {
+            #[cfg(feature = "scoop-e2e")]
+            {
+                url.is_some_and(|url| is_scoop_e2e_asset_url(url, version))
+            }
+            #[cfg(not(feature = "scoop-e2e"))]
+            {
+                false
+            }
+        };
+    if !trusted_url {
         return Err("Scoop 安装包地址不可信".into());
     }
 
@@ -179,6 +203,28 @@ mod tests {
         let mut bad = manifest(current);
         bad["pre_install"] = serde_json::json!(["Remove-Item -Recurse $env:USERPROFILE"]);
         assert!(validate_scoop_manifest(&bad, None).is_err());
+    }
+
+    #[cfg(feature = "scoop-e2e")]
+    #[test]
+    fn e2e_accepts_only_versioned_loopback_assets() {
+        let version = next_patch_version();
+        let mut value = manifest(&version);
+        value["url"] = serde_json::json!(format!(
+            "http://127.0.0.1:12345/TYUT-Keepalive-GUI-v{version}-windows-x64.zip"
+        ));
+        assert!(validate_scoop_manifest(&value, Some(&version)).is_ok());
+
+        for url in [
+            format!("http://localhost:12345/TYUT-Keepalive-GUI-v{version}-windows-x64.zip"),
+            format!("http://127.0.0.2:12345/TYUT-Keepalive-GUI-v{version}-windows-x64.zip"),
+            format!("https://127.0.0.1:12345/TYUT-Keepalive-GUI-v{version}-windows-x64.zip"),
+            "http://127.0.0.1:not-a-port/TYUT-Keepalive-GUI-v0.9.3-windows-x64.zip".into(),
+            format!("http://127.0.0.1:12345/other-v{version}.zip"),
+        ] {
+            value["url"] = serde_json::json!(url);
+            assert!(validate_scoop_manifest(&value, Some(&version)).is_err(), "{url}");
+        }
     }
 
     #[test]
