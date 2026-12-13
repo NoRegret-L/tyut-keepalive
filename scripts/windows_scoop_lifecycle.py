@@ -489,7 +489,7 @@ def main() -> None:
         result_data["failed_update"] = bad_version
 
         # Install the pinned WebdriverIO runner separately from the product dependencies.
-        run([npm, "install", "--no-audit", "--no-fund", "--ignore-scripts"],
+        run([npm, "install", "--no-audit", "--no-fund", "--ignore-scripts", "--package-lock=false"],
             base_env, cwd=E2E_DIR, timeout=300)
 
         public_key = generate_test_key(npm, key_path, base_env)
