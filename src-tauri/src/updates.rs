@@ -326,7 +326,7 @@ pub(crate) async fn install_update(
             .open(log_path)
             .map_err(|_| "无法创建更新日志".to_string())?;
         let log_clone = log_file.try_clone().map_err(|_| "更新日志不可用".to_string())?;
-        let autostart = match crate::state::request(serde_json::json!({"command":"autostart-status"})).await {
+        let autostart = match crate::state::request(tyut_keepalive_ipc::Command::AutostartStatus).await {
             Ok(value) => match value.as_bool() {
                 Some(enabled) => enabled,
                 None => {
@@ -351,7 +351,7 @@ pub(crate) async fn install_update(
         command.stdin(Stdio::null());
         command.stdout(Stdio::from(log_clone));
         command.stderr(Stdio::from(log_file));
-        if let Err(error) = crate::state::request(serde_json::json!({"command":"shutdown"})).await {
+        if let Err(error) = crate::state::request(tyut_keepalive_ipc::Command::Shutdown).await {
             let _ = fs::remove_dir_all(&staging);
             return Err(error);
         }
@@ -378,7 +378,7 @@ pub(crate) async fn install_update(
             .download(|_, _| {}, || {})
             .await
             .map_err(|_| "更新下载或签名验证失败".to_string())?;
-        crate::state::request(serde_json::json!({"command":"shutdown"})).await?;
+        crate::state::request(tyut_keepalive_ipc::Command::Shutdown).await?;
         if let Err(_error) = update.install(&bytes) {
             let _ = tauri::async_runtime::spawn_blocking(|| {
                 tyut_keepalive_ipc::bundled_cli()
