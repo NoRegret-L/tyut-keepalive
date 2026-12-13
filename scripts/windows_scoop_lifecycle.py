@@ -12,13 +12,11 @@ import os
 from pathlib import Path
 import re
 import shutil
-import socket
 import subprocess
 import tempfile
 import threading
 import time
 import tomllib
-import zipfile
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from urllib.request import urlopen
 
@@ -311,20 +309,6 @@ def read_status(scoop_root: Path, env: dict[str, str]) -> dict | None:
         return None
 
 
-def wait_for_status(scoop_root: Path, expected_version: str,
-                    env: dict[str, str], timeout: int = 90) -> dict:
-    deadline = time.monotonic() + timeout
-    last = None
-    while time.monotonic() < deadline:
-        last = read_status(scoop_root, env)
-        if last and last.get("appVersion") == expected_version:
-            return last
-        time.sleep(0.5)
-    raise RuntimeError(
-        f"background service did not report {expected_version}; last status={last}"
-    )
-
-
 def visible_app_windows() -> list[tuple[int, int, str]]:
     user32 = ctypes.WinDLL("user32", use_last_error=True)
     user32.IsWindowVisible.argtypes = [wintypes.HWND]
@@ -525,7 +509,7 @@ def main() -> None:
             "--package", "tyut-keepalive-cli", "--release", "--locked",
             "--features", "scoop-e2e-test",
         ], build_env, timeout=1200)
-        base_extraction, base_archive = build_msi_archive(
+        _base_extraction, base_archive = build_msi_archive(
             base_version, build_env, npm, archive_dir, temp_root
         )
 
