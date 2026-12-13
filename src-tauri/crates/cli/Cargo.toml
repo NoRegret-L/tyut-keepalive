@@ -8,6 +8,8 @@ description = "Native Rust CLI and private pipe service for TYUT Keepalive"
 
 [features]
 test-build = ["tyut-keepalive-core/test-build", "tyut-keepalive-ipc/test-build"]
+# Disposable Windows-only native Scoop lifecycle rehearsal; never used by release builds.
+scoop-e2e = ["test-build"]
 
 [dependencies]
 base64 = "0.22"
