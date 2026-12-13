@@ -14,11 +14,23 @@ use tauri_plugin_updater::{Update, UpdaterExt};
 const ENDPOINT: &str = "https://github.com/NoRegret-L/tyut-keepalive/releases/latest/download/latest.json";
 const DOWNLOAD_PREFIX: &str = "/NoRegret-L/tyut-keepalive/releases/download/";
 #[cfg(windows)]
-const SCOOP_MANIFEST_URL: &str =
-    "https://github.com/NoRegret-L/tyut-keepalive/releases/latest/download/tyut-keepalive.json";
+const SCOOP_MANIFEST_URL: &str = if cfg!(feature = "scoop-e2e-test") {
+    match option_env!("TYUT_E2E_SCOOP_MANIFEST_URL") {
+        Some(url) => url,
+        None => "https://github.com/NoRegret-L/tyut-keepalive/releases/latest/download/tyut-keepalive.json",
+    }
+} else {
+    "https://github.com/NoRegret-L/tyut-keepalive/releases/latest/download/tyut-keepalive.json"
+};
 #[cfg(windows)]
-const SCOOP_MANIFEST_SIGNATURE_URL: &str =
-    "https://github.com/NoRegret-L/tyut-keepalive/releases/latest/download/tyut-keepalive.json.sig";
+const SCOOP_MANIFEST_SIGNATURE_URL: &str = if cfg!(feature = "scoop-e2e-test") {
+    match option_env!("TYUT_E2E_SCOOP_MANIFEST_SIGNATURE_URL") {
+        Some(url) => url,
+        None => "https://github.com/NoRegret-L/tyut-keepalive/releases/latest/download/tyut-keepalive.json.sig",
+    }
+} else {
+    "https://github.com/NoRegret-L/tyut-keepalive/releases/latest/download/tyut-keepalive.json.sig"
+};
 
 #[derive(Default)]
 pub(crate) struct UpdateState {

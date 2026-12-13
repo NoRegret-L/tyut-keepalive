@@ -1,0 +1,74 @@
+name: Windows Scoop lifecycle
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - ".github/workflows/windows-scoop-lifecycle.yml"
+      - "src-tauri/**"
+      - "dist/**"
+      - "scripts/prepare_cli_sidecar.py"
+      - "scripts/package_scoop_windows.py"
+      - "scripts/windows_scoop_lifecycle.py"
+      - "scripts/windows-scoop-e2e/**"
+      - "package.json"
+      - "package-lock.json"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-scoop-lifecycle-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows-scoop-lifecycle:
+    name: Real GUI / Scoop update / rollback
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            scripts/windows-scoop-e2e/package.json
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust builds and test driver
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          shared-key: windows-scoop-lifecycle
+          cache-bin: true
+
+      - name: Install product build tools
+        run: npm ci
+
+      - name: Run signed GUI-to-Scoop lifecycle rehearsal
+        shell: pwsh
+        run: python scripts/windows_scoop_lifecycle.py
+
+      - name: Upload GUI, WebDriver and rollback evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-scoop-lifecycle-${{ github.run_id }}
+          path: ${{ runner.temp }}/tyut-scoop-lifecycle-evidence/
+          if-no-files-found: warn
+          retention-days: 14

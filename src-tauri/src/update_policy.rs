@@ -77,7 +77,19 @@ pub fn validate_scoop_manifest(
     let expected_url = format!(
         "https://github.com/NoRegret-L/tyut-keepalive/releases/download/v{version}/{asset}"
     );
-    if value.get("url").and_then(Value::as_str) != Some(expected_url.as_str()) {
+    let supplied_url = value.get("url").and_then(Value::as_str).unwrap_or("");
+    let loopback_test_url = if cfg!(feature = "scoop-e2e-test") {
+        supplied_url
+            .strip_prefix("http://127.0.0.1:")
+            .and_then(|rest| rest.split_once('/'))
+            .is_some_and(|(port, path)| {
+                port.parse::<u16>().is_ok_and(|value| value != 0)
+                    && path == format!("archive/{asset}")
+            })
+    } else {
+        false
+    };
+    if supplied_url != expected_url && !loopback_test_url {
         return Err("Scoop 安装包地址不可信".into());
     }
 
@@ -135,6 +147,29 @@ mod tests {
         } else {
             None
         }
+    }
+
+    #[test]
+    fn accepts_only_official_or_explicitly_enabled_loopback_archive_urls() {
+        let current = env!("CARGO_PKG_VERSION");
+        let mut local = manifest(current);
+        local["url"] = serde_json::json!(format!(
+            "http://127.0.0.1:18765/archive/TYUT-Keepalive-GUI-v{current}-windows-x64.zip"
+        ));
+        if cfg!(feature = "scoop-e2e-test") {
+            assert!(validate_scoop_manifest(&local, None).is_ok());
+            local["url"] = serde_json::json!(format!(
+                "http://127.0.0.2:18765/archive/TYUT-Keepalive-GUI-v{current}-windows-x64.zip"
+            ));
+            assert!(validate_scoop_manifest(&local, None).is_err());
+            local["url"] = serde_json::json!(format!(
+                "http://127.0.0.1:18765/other/TYUT-Keepalive-GUI-v{current}-windows-x64.zip"
+            ));
+            assert!(validate_scoop_manifest(&local, None).is_err());
+        } else {
+            assert!(validate_scoop_manifest(&local, None).is_err());
+        }
+        assert!(validate_scoop_manifest(&manifest(current), None).is_ok());
     }
 
     #[test]
