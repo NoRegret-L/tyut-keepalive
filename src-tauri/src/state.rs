@@ -5,8 +5,8 @@ use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_notification::NotificationExt;
 use tyut_keepalive_ipc as ipc;
 
-pub(crate) async fn request(command: ipc::Command) -> Result<Value, String> {
-    tauri::async_runtime::spawn_blocking(move || ipc::call(command).map_err(|e| e.to_string()))
+pub(crate) async fn request(value: Value) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || ipc::call(value).map_err(|e| e.to_string()))
         .await.map_err(|_| "后台通信任务已退出".to_string())?
 }
 pub(crate) fn stopped_status() -> Value {
@@ -36,7 +36,7 @@ fn migrate_legacy_autostart(app: &AppHandle) {
     let old = app.autolaunch();
     if old.is_enabled().unwrap_or(false) {
         // Only remove the old GUI entry after the CLI entry is confirmed.
-        if ipc::call(ipc::Command::AutostartSet { enabled: true }).ok() == Some(json!(true)) {
+        if ipc::call(json!({"command":"autostart-set","enabled":true})).ok() == Some(json!(true)) {
             if old.disable().is_err() { crate::log("旧 GUI 自启项迁移未完成，请检查系统设置"); }
         } else { crate::log("CLI 自启迁移失败，保留旧 GUI 自启项"); }
     }
@@ -71,7 +71,7 @@ pub(crate) fn start_client(app: AppHandle) {
     });
 }
 pub(crate) async fn quit(app: AppHandle) -> Result<(), String> {
-    request(ipc::Command::Shutdown).await?;
+    request(json!({"command":"shutdown"})).await?;
     app.exit(0);
     Ok(())
 }

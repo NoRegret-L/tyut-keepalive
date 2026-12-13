@@ -358,7 +358,7 @@ mod tests {
     fn frame_requires_bounded_complete_line() {
         assert_eq!(frame(&mut &b"{}\n"[..]).unwrap().unwrap(), b"{}\n");
         assert!(frame(&mut &b"{}"[..]).is_err());
-        assert!(frame(&mut &vec![b'x'; MAX_REQUEST_BYTES+1][..]).is_err());
+        assert!(frame(&mut &vec![b'x'; ipc::MAX_REQUEST_BYTES+1][..]).is_err());
         assert!(frame(&mut &b""[..]).unwrap().is_none());
     }
 }
