@@ -71,6 +71,8 @@ def main():
     require(updater["endpoints"] == [ENDPOINT], "unexpected update endpoint")
     require(updater["requireSignedVersion"] is True and updater["allowDowngrades"] is False
             and updater["dangerousInsecureTransportProtocol"] is False, "unsafe updater settings")
+    release_workflow = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+    require("scoop-e2e-test" not in release_workflow, "test-only loopback updater feature must never enter a Release build")
     require(cfg["bundle"]["createUpdaterArtifacts"] is False, "default build must not require a signing key")
     version = cfg["version"]
     require(re.fullmatch(r"\d+\.\d+\.\d+", version), "app must use a stable semantic version")
