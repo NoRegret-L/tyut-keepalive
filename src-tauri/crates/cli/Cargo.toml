@@ -8,6 +8,8 @@ description = "Native Rust CLI and private pipe service for TYUT Keepalive"
 
 [features]
 test-build = ["tyut-keepalive-core/test-build", "tyut-keepalive-ipc/test-build"]
+# Matches the GUI test feature; only permits a signed loopback archive in CI.
+scoop-e2e-test = []
 
 [dependencies]
 base64 = "0.22"
