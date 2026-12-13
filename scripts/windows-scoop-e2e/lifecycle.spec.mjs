@@ -1,7 +1,8 @@
 describe("TYUT Keepalive Windows Scoop lifecycle", () => {
   it("enables autostart and starts the signed Scoop update", async () => {
     const expected = process.env.TYUT_E2E_EXPECTED_UPDATE;
-    if (!/^0\\.\\d+\\.\\d+$/.test(expected || "")) {
+    const parts = (expected || "").split(".");
+    if (parts.length !== 3 || parts.some((part) => !part || [...part].some((char) => char < "0" || char > "9"))) {
       throw new Error("TYUT_E2E_EXPECTED_UPDATE must be a stable semantic version");
     }
 
