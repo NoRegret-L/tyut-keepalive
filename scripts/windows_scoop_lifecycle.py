@@ -588,9 +588,7 @@ def main() -> None:
 
         good_manifest = write_manifest(good_version, good_archive, web_root, port)
         sign_env = build_env.copy()
-        sign_env.pop("TAURI_SIGNING_PRIVATE_KEY", None)
-        sign_env.pop("TAURI_SIGNING_PRIVATE_KEY_PATH", None)
-        sign_env["TAURI_SIGNING_PRIVATE_KEY"] = key_path.read_text(encoding="utf-8").strip()
+        sign_env["TAURI_SIGNING_PRIVATE_KEY_PATH"] = str(key_path)
         sign_env["TAURI_SIGNING_PRIVATE_KEY_PASSWORD"] = ""
         sign_manifest(good_manifest, good_version, npm, sign_env)
 
