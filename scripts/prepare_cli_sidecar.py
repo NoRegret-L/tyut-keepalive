@@ -13,9 +13,9 @@ p.add_argument("--target", required=True, choices=["x86_64-pc-windows-msvc", "un
 p.add_argument("--config", type=Path)
 p.add_argument("--test-build", action="store_true")
 p.add_argument("--scoop-e2e", action="store_true", help="Build the disposable Windows Scoop lifecycle test helper")
-if p.get_default("test-build") and p.get_default("scoop-e2e"):
-    p.error("--test-build and --scoop-e2e are mutually exclusive")
 a = p.parse_args()
+if a.test_build and a.scoop_e2e:
+    p.error("--test-build and --scoop-e2e are mutually exclusive")
 targets = ["aarch64-apple-darwin", "x86_64-apple-darwin"] if a.target == "universal-apple-darwin" else [a.target]
 extension = ".exe" if "windows" in a.target else ""
 name = "tyut-keepalive-cli"
