@@ -577,7 +577,7 @@ def main() -> None:
         config_path_for_scoop = config_home / "scoop" / "config.json"
         config_path_for_scoop.parent.mkdir(parents=True, exist_ok=True)
         original_config = (
-            b'{ "no_junction": false, "show_update_log": false, "e2e_marker": "preserve" }\n'
+            b'{ "no_junction": false, "show_update_log": false }\n'
         )
         config_path_for_scoop.write_bytes(original_config)
 
