@@ -6,7 +6,7 @@ use rustls::{pki_types::{CertificateDer, ServerName}, ClientConfig, ClientConnec
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{fs, io::{BufRead, BufReader, Read, Write}, net::{Ipv4Addr, SocketAddr, TcpStream},
-    path::{Path, PathBuf}, process::{Command, Stdio}, sync::Arc, time::{Duration, Instant}};
+    path::{Path, PathBuf}, process::{Command as ProcessCommand, Stdio}, sync::Arc, time::{Duration, Instant}};
 
 #[path = "../../../shared/identity.rs"]
 mod identity;
@@ -171,7 +171,7 @@ pub fn ensure_running(executable: &Path) -> Result<Value> {
         ensure!(value["appVersion"] == env!("CARGO_PKG_VERSION"), "后台 CLI 版本不匹配，请停止旧服务再启动");
         return Ok(value);
     }
-    let mut command = Command::new(executable);
+    let mut command = ProcessCommand::new(executable);
     command.arg("daemon").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     #[cfg(windows)]
     {
