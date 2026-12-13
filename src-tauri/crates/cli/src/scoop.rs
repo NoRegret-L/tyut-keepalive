@@ -1118,4 +1118,92 @@ mod tests {
             Path::new("C:/Users/Test/scoop/apps/tyut-keepalive")
         ));
     }
+
+    fn fake_scoop_root(name: &str, fail_command: bool) -> (PathBuf, PathBuf) {
+        let root = std::env::temp_dir().join(format!(
+            "tyut-scoop-recovery-{}-{name}",
+            std::process::id()
+        ));
+        let shims = root.join("shims");
+        fs::remove_dir_all(&root).ok();
+        fs::create_dir_all(&shims).unwrap();
+        let log = root.join("scoop-command.log");
+        let escaped_log = log.to_string_lossy().replace('\'', "''");
+        let fail_marker = if fail_command {
+            "if (Test-Path (Join-Path $env:SCOOP 'fail-scoop-command')) { exit 23 }"
+        } else {
+            ""
+        };
+        let script = format!(
+            "$ErrorActionPreference = 'Stop'\n[System.IO.File]::WriteAllText('{escaped_log}', ($args -join ' '))\n{fail_marker}\n"
+        );
+        fs::write(shims.join("scoop.ps1"), script).unwrap();
+        if fail_command {
+            fs::write(root.join("fail-scoop-command"), b"fail").unwrap();
+        }
+        (root, log)
+    }
+
+    fn staged_install_info(path: &Path) -> (PathBuf, Vec<u8>) {
+        let original = serde_json::to_vec_pretty(&serde_json::json!({
+            "architecture": "64bit",
+            "url": MANIFEST_URL
+        }))
+        .unwrap();
+        let restore = restore_install_info_bytes(&original).unwrap();
+        let mut staged: Value = serde_json::from_slice(&original).unwrap();
+        staged["url"] = Value::String(
+            "http://127.0.0.1:43122/1234/987654/tyut-keepalive.json".into(),
+        );
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, serde_json::to_vec_pretty(&staged).unwrap()).unwrap();
+        (path.to_path_buf(), restore)
+    }
+
+    #[test]
+    fn failed_update_recovery_resets_previous_version_and_restores_metadata() {
+        let (root, log) = fake_scoop_root("reset-success", false);
+        let info = app_root(&root).join("0.9.1").join("scoop-install.json");
+        let backup = staged_install_info(&info);
+
+        recover_failed_update(&root, Some("0.9.1"), Some(&backup)).unwrap();
+
+        assert_eq!(
+            fs::read_to_string(&log).unwrap(),
+            "reset tyut-keepalive@0.9.1"
+        );
+        assert_eq!(fs::read(&info).unwrap(), backup.1);
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn failed_scoop_reset_still_restores_previous_install_metadata() {
+        let (root, log) = fake_scoop_root("reset-failure", true);
+        let info = app_root(&root).join("0.9.1").join("scoop-install.json");
+        let backup = staged_install_info(&info);
+
+        let error = recover_failed_update(&root, Some("0.9.1"), Some(&backup)).unwrap_err();
+
+        assert!(format!("{error:#}").contains("Scoop 版本回滚失败"));
+        assert_eq!(
+            fs::read_to_string(&log).unwrap(),
+            "reset tyut-keepalive@0.9.1"
+        );
+        assert_eq!(fs::read(&info).unwrap(), backup.1);
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn failed_first_install_uninstalls_partial_scoop_application() {
+        let (root, log) = fake_scoop_root("first-install", false);
+        fs::create_dir_all(app_root(&root).join("partial-install")).unwrap();
+
+        recover_failed_update(&root, None, None).unwrap();
+
+        assert_eq!(
+            fs::read_to_string(&log).unwrap(),
+            "uninstall tyut-keepalive"
+        );
+        fs::remove_dir_all(&root).unwrap();
+    }
 }
