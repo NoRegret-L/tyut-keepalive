@@ -4,6 +4,10 @@ on:
     branches: [main]
   push:
     branches: [main, 'develop/v*']
+    # PR checks stay unconditional to preserve a future required-check gate.
+    paths-ignore:
+      - 'README.md'
+      - 'docs/**'
   workflow_dispatch:
 permissions:
   contents: read
@@ -59,8 +63,7 @@ jobs:
         run: |
           set -euo pipefail
           binary=src-tauri/target/release/tyut-keepalive-cli
-          ldd "$binary"
-          ldd "$binary" > cli-ldd.txt
+          ldd "$binary" | tee cli-ldd.txt
           if grep -E 'not found|lib(webkit|gtk|gdk|javascriptcore)' cli-ldd.txt; then exit 1; fi
           python3 -c 'import re, subprocess; s=subprocess.check_output(["readelf","--version-info","src-tauri/target/release/tyut-keepalive-cli"],text=True); versions=[tuple(map(int,x.split("."))) for x in re.findall(r"GLIBC_([0-9]+[.][0-9]+(?:[.][0-9]+)?)",s)]; assert versions and max(versions) <= (2,31), versions; print("Max GLIBC:", max(versions))'
           "$binary" --version
