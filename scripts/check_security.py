@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import tomllib
+from workspace_version import workspace_package
 
 ROOT = Path(__file__).resolve().parent.parent
 CONFIG = ROOT / "src-tauri/tauri.conf.json"
@@ -77,17 +78,24 @@ def main():
     package_lock = json.loads((ROOT / "package-lock.json").read_text(encoding="utf-8"))
     cargo = tomllib.loads((ROOT / "src-tauri/Cargo.toml").read_text(encoding="utf-8"))
     cargo_lock = tomllib.loads((ROOT / "src-tauri/Cargo.lock").read_text(encoding="utf-8"))
-    root_packages = [p for p in cargo_lock["package"] if p["name"] == cargo["package"]["name"] and "source" not in p]
+    root_package = workspace_package(cargo, cargo)
+    root_packages = [p for p in cargo_lock["package"] if p["name"] == root_package["name"] and "source" not in p]
     require(len(root_packages) == 1, "missing app Cargo.lock entry")
     test_cfg = json.loads((ROOT / "src-tauri/tauri.test.conf.json").read_text(encoding="utf-8"))
     require(package["version"] == package_lock["version"] == package_lock["packages"][""]["version"]
-            == cargo["package"]["version"] == root_packages[0]["version"] == test_cfg["version"] == version, "version mismatch")
+            == root_package["version"] == root_packages[0]["version"] == test_cfg["version"] == version, "version mismatch")
     for component in ("core", "cli", "ipc"):
         manifest = tomllib.loads((ROOT / f"src-tauri/crates/{component}/Cargo.toml").read_text(encoding="utf-8"))
         name = "tyut-keepalive-" + component
         matching = [p for p in cargo_lock["package"] if p["name"] == name and "source" not in p]
-        require(manifest["package"]["name"] == name and manifest["package"]["version"] == version
+        member = workspace_package(manifest, cargo)
+        require(member["name"] == name and member["version"] == version
                 and len(matching) == 1 and matching[0]["version"] == version, "workspace version mismatch")
+    # Browser edit limit mirrors the core validator; fail closed on drift.
+    dns_source = (ROOT / "src-tauri/crates/core/src/core/dns.rs").read_text(encoding="utf-8")
+    rust_limit = re.search(r"const MAX_DNS_SERVERS: usize = (\d+);", dns_source)
+    js_limit = re.search(r"const MAX_DNS_SERVERS = (\d+);", source)
+    require(rust_limit and js_limit and rust_limit.group(1) == js_limit.group(1), "DNS limit mismatch")
 
     # Check public key structure in normal CI too, without exposing Secrets.
     if updater["pubkey"] or args.release or args.enable_bundling:

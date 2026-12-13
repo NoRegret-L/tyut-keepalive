@@ -39,6 +39,10 @@ jobs:
           python scripts/check_glib_backport.py
           python scripts/test_release_checks.py
           python scripts/test_scoop_manifest.py
+      - name: Check workspace version consumers
+        run: |
+          python scripts/test_license_report.py
+          python scripts/test_test_artifacts.py
       - name: Verify Linux online installer with real signatures (offline fixtures)
         run: |
           if ! command -v minisign >/dev/null; then

@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import tarfile
 import tomllib
+from workspace_version import workspace_package
 
 ROOT = Path(__file__).resolve().parents[1]
 REGISTRY = "registry+https://github.com/rust-lang/crates.io-index"
@@ -133,7 +134,8 @@ def main():
     lock = tomllib.loads(lock_path.read_text(encoding="utf-8"))["package"]
     require(digest(lock_path) == scope["cargo_lock_sha256"], "lockfile differs from graph evidence")
     require(digest(ROOT / "package-lock.json") == scope["npm_lock_sha256"], "npm lock differs")
-    app = tomllib.loads((ROOT / "src-tauri/Cargo.toml").read_text(encoding="utf-8"))["package"]
+    workspace = tomllib.loads((ROOT / "src-tauri/Cargo.toml").read_text(encoding="utf-8"))
+    app = workspace_package(workspace, workspace)
     require(all(app[key] == approval["application"][key] for key in ("name", "version", "license")),
             "application approval identity differs")
     require(scope["application_license"] == approval["application"]["license"], "application license differs")
@@ -153,7 +155,7 @@ def main():
                              (ROOT / "src-tauri/crates/cli/Cargo.toml").resolve(),
                              (ROOT / "src-tauri/crates/ipc/Cargo.toml").resolve()},
                 "unreviewed first-party component path")
-        pkg = tomllib.loads(manifest.read_text(encoding="utf-8"))["package"]
+        pkg = workspace_package(tomllib.loads(manifest.read_text(encoding="utf-8")), workspace)
         require(all(pkg[k] == component[k] for k in ("name", "version", "license"))
                 and pkg.get("publish") is False, "first-party manifest identity differs")
         key = (component["name"], component["version"])

@@ -197,8 +197,9 @@ jobs:
           package_lock = json.loads(pathlib.Path("package-lock.json").read_text(encoding="utf-8"))
           assert package_lock["version"] == version and package_lock["packages"][""]["version"] == version
           crate_manifests = [root / "Cargo.toml", root / "crates/cli/Cargo.toml", root / "crates/core/Cargo.toml", root / "crates/ipc/Cargo.toml"]
+          assert tomllib.loads((root / "Cargo.toml").read_text(encoding="utf-8"))["workspace"]["package"]["version"] == version
           for manifest in crate_manifests:
-              assert tomllib.loads(manifest.read_text(encoding="utf-8"))["package"]["version"] == version, manifest
+              assert tomllib.loads(manifest.read_text(encoding="utf-8"))["package"]["version"] == {"workspace": True}, manifest
           cargo_lock = tomllib.loads((root / "Cargo.lock").read_text(encoding="utf-8"))
           package_names = {"tyut-keepalive", "tyut-keepalive-cli", "tyut-keepalive-core", "tyut-keepalive-ipc"}
           locked_versions = {package["name"]: package["version"] for package in cargo_lock["package"] if package["name"] in package_names}

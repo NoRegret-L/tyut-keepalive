@@ -29,7 +29,7 @@ use tyut_keepalive_core::{
     APP_IDENTIFIER,
 };
 
-const PROTOCOL_VERSION: u32 = 1;
+use ipc::VERSION as PROTOCOL_VERSION;
 // Bound untrusted input, not network behavior. Requests contain only scalar
 // controls, DNS addresses or credentials; responses use the journal's own cap.
 const MAX_REQUEST_BYTES: usize = 64 * 1024;
@@ -52,9 +52,6 @@ const HELP: &str = "TYUT Keepalive Rust CLI (development)\n\
   --help             帮助\n\
 先退出旧 GUI；不要同时运行旧版 v0.7.0。";
 
-fn data_dir() -> Result<PathBuf> {
-    Ok(dirs::data_dir().context("无法找到用户数据目录")?.join(APP_IDENTIFIER))
-}
 fn encoded(account: &str, password: &str) -> Result<config::Credentials> {
     anyhow::ensure!(!account.trim().is_empty() && !password.is_empty(), "账号和密码不能为空");
     Ok(config::Credentials {
@@ -273,7 +270,7 @@ fn main_result() -> Result<()> {
         ["--version"] | ["-V"] => { println!("tyut-keepalive-cli {}", env!("CARGO_PKG_VERSION")); return Ok(()); }
         _ => {}
     }
-    let dir = data_dir()?;
+    let dir = ipc::data_dir()?;
     match args.as_slice() {
         ["verify-update", archive, signature] => println!("签名及版本验证通过：{}", update::verify(Path::new(archive), Path::new(signature))?),
         #[cfg(windows)]
