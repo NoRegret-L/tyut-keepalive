@@ -1201,7 +1201,7 @@ mod tests {
     }
 
     #[test]
-    fn failed_scoop_download_rolls_back_and_restores_config_and_install_metadata() {
+    fn failed_scoop_update_command_rolls_back_and_restores_config_and_install_metadata() {
         let (root, log) = fake_scoop_root("download-failure", &["update"]);
         let config = root.join("config.json");
         let original_config = br#"{ "no_junction": false, "show_update_log": false }"#;
