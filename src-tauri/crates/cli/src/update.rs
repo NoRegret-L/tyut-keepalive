@@ -130,7 +130,10 @@ pub fn verify_scoop_manifest(
     sig_path: &Path,
     expected_version: &str,
 ) -> Result<Value> {
-    ensure!(!cfg!(feature = "test-build"), "测试版禁止正式更新");
+    ensure!(
+        !cfg!(feature = "test-build") || cfg!(feature = "scoop-e2e"),
+        "测试版禁止正式更新"
+    );
     verify_signed_file(
         manifest_path,
         sig_path,
