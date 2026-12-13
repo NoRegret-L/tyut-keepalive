@@ -433,8 +433,9 @@ def main() -> None:
     web_root = temp_root / "web"
     key_path = temp_root / "signing" / "scoop-e2e.key"
     archive_dir = web_root / "archive"
-    initial_manifest_dir = web_root / str(os.getpid()) / str(time.time_ns())
-    for directory in (scoop_root, config_home, archive_dir, initial_manifest_dir, key_path.parent):
+    initial_nonce = str(time.time_ns())
+    initial_manifest_dir = web_root / str(os.getpid()) / initial_nonce
+    for directory in (config_home, archive_dir, initial_manifest_dir, key_path.parent):
         directory.mkdir(parents=True, exist_ok=True)
 
     base_env = os.environ.copy()
@@ -492,27 +493,28 @@ def main() -> None:
             newline="\n",
         )
 
-        # Build the currently released version, then one healthy and one deliberately broken update.
+        # Build actual MSI payloads, then package the exact installed file set used by Scoop.
         run([
             command("cargo"), "test", "--manifest-path", str(TAURI / "Cargo.toml"),
             "--package", "tyut-keepalive-cli", "--release", "--locked",
             "--features", "scoop-e2e-test",
         ], build_env, timeout=1200)
-        base_gui, base_cli = build_app_and_cli(build_env)
-        base_archive = package_gui(
-            base_version, base_gui, base_cli,
-            archive_dir / f"TYUT-Keepalive-GUI-v{base_version}-windows-x64.zip",
+        base_extraction, base_archive = build_msi_archive(
+            base_version, build_env, npm, archive_dir, temp_root
         )
 
         set_build_version(good_version, build_env)
-        good_gui, good_cli = build_app_and_cli(build_env)
-        good_archive = package_gui(
-            good_version, good_gui, good_cli,
-            archive_dir / f"TYUT-Keepalive-GUI-v{good_version}-windows-x64.zip",
+        good_extraction, good_archive = build_msi_archive(
+            good_version, build_env, npm, archive_dir, temp_root
         )
 
         set_build_version(bad_version, build_env)
-        bad_cli = build_cli(build_env)
+        target = "x86_64-pc-windows-msvc"
+        run([
+            command("python"), str(ROOT / "scripts" / "prepare_cli_sidecar.py"),
+            "--target", target, "--scoop-e2e-test",
+        ], build_env, timeout=1200)
+        bad_cli = TAURI / "binaries" / f"tyut-keepalive-cli-{target}.exe"
         stub_dir = temp_root / "bad-gui"
         stub_dir.mkdir()
         bad_gui = stub_dir / "tyut-keepalive.exe"
@@ -520,15 +522,15 @@ def main() -> None:
             command("rustc"), "--edition=2021",
             str(E2E_DIR / "exit.rs"), "-o", str(bad_gui),
         ], build_env, timeout=120)
-        bad_archive = package_gui(
-            bad_version, bad_gui, bad_cli,
-            archive_dir / f"TYUT-Keepalive-GUI-v{bad_version}-windows-x64.zip",
+        bad_archive = package_failed_gui(
+            bad_version, good_extraction, bad_cli, bad_gui,
+            archive_dir, temp_root, build_env,
         )
 
         # A local URL matching the production updater's strict loopback recovery format
         # marks this disposable initial install as managed by TYUT Keepalive.
         initial_url = (
-            f"http://127.0.0.1:{port}/{os.getpid()}/{time.time_ns()}/tyut-keepalive.json"
+            f"http://127.0.0.1:{port}/{os.getpid()}/{initial_nonce}/tyut-keepalive.json"
         )
         initial_manifest_dir.mkdir(parents=True, exist_ok=True)
         initial_manifest_path = initial_manifest_dir / "tyut-keepalive.json"
