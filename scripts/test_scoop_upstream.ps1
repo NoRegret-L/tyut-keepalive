@@ -134,19 +134,19 @@ function Invoke-ExpectedScoopUpdateFailure {
         Invoke-IsolatedScoopAppUpdate
     } catch {
         $failed = $true
-        Write-Host "$Scenario: expected Scoop update failure observed."
+        Write-Host "${Scenario}: expected Scoop update failure observed."
     }
     if (-not $failed) {
-        throw "$Scenario: Scoop update unexpectedly succeeded."
+        throw "${Scenario}: Scoop update unexpectedly succeeded."
     }
 
     if ($null -ne $configBefore) {
         $configAfter = [System.IO.File]::ReadAllBytes($configPath)
         if ([Convert]::ToBase64String($configAfter) -ne [Convert]::ToBase64String($configBefore)) {
-            throw "$Scenario: Scoop config was not restored byte-for-byte after failure."
+            throw "${Scenario}: Scoop config was not restored byte-for-byte after failure."
         }
     } elseif (Test-Path -LiteralPath $configPath) {
-        throw "$Scenario: temporary Scoop config was not removed after failure."
+        throw "${Scenario}: temporary Scoop config was not removed after failure."
     }
 }
 
