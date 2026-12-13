@@ -120,6 +120,36 @@ function Invoke-IsolatedScoopAppUpdate {
     }
 }
 
+function Invoke-ExpectedScoopUpdateFailure {
+    param([Parameter(Mandatory = $true)][string]$Scenario)
+
+    $configPath = Join-Path $env:XDG_CONFIG_HOME 'scoop\\config.json'
+    $configBefore = if (Test-Path -LiteralPath $configPath) {
+        [System.IO.File]::ReadAllBytes($configPath)
+    } else {
+        $null
+    }
+    $failed = $false
+    try {
+        Invoke-IsolatedScoopAppUpdate
+    } catch {
+        $failed = $true
+        Write-Host "$Scenario: expected Scoop update failure observed."
+    }
+    if (-not $failed) {
+        throw "$Scenario: Scoop update unexpectedly succeeded."
+    }
+
+    if ($null -ne $configBefore) {
+        $configAfter = [System.IO.File]::ReadAllBytes($configPath)
+        if ([Convert]::ToBase64String($configAfter) -ne [Convert]::ToBase64String($configBefore)) {
+            throw "$Scenario: Scoop config was not restored byte-for-byte after failure."
+        }
+    } elseif (Test-Path -LiteralPath $configPath) {
+        throw "$Scenario: temporary Scoop config was not removed after failure."
+    }
+}
+
 function Get-InstalledManifest {
     param([Parameter(Mandatory = $true)][string]$AppName)
     $path = Join-Path $env:SCOOP "apps\$AppName\current\scoop-manifest.json"
@@ -215,6 +245,38 @@ try {
     }
     if ((Get-InstallInfo -AppName 'tyut-keepalive').url -ne $manifestUrl) {
         throw 'Scoop did not retain the URL manifest source after updating.'
+    }
+
+    Write-Host 'Injecting an HTTP 404 during the next app download...'
+    Write-FixtureManifest -ManifestPath $manifestPath -Version '3.0.0' -ArchivePath $archives.tyutV3 -Port $port
+    $manifest = [System.IO.File]::ReadAllText($manifestPath) | ConvertFrom-Json
+    $manifest.url = "http://127.0.0.1:$port/missing-tyut-keepalive-3.0.0.zip"
+    Write-Utf8NoBom -Path $manifestPath -Content ($manifest | ConvertTo-Json -Depth 8)
+    Invoke-ExpectedScoopUpdateFailure -Scenario 'HTTP 404 download failure'
+    if ((Get-InstalledManifest -AppName 'tyut-keepalive').version -ne '2.0.0') {
+        throw 'Scoop did not restore version 2.0.0 after the failed download.'
+    }
+    if ((Get-InstallInfo -AppName 'tyut-keepalive').url -ne $manifestUrl) {
+        throw 'The failed download changed the active install metadata URL.'
+    }
+    if ((Get-InstalledManifest -AppName 'other-fixture').version -ne '1.0.0') {
+        throw 'The failed download unexpectedly changed another installed app.'
+    }
+
+    Write-Host 'Injecting a pre_install interruption after the next archive is downloaded...'
+    Write-FixtureManifest -ManifestPath $manifestPath -Version '3.0.0' -ArchivePath $archives.tyutV3 -Port $port
+    $manifest = [System.IO.File]::ReadAllText($manifestPath) | ConvertFrom-Json
+    $manifest | Add-Member -MemberType NoteProperty -Name 'pre_install' -Value @("throw 'TYUT_TEST_INSTALL_INTERRUPTED'") -Force
+    Write-Utf8NoBom -Path $manifestPath -Content ($manifest | ConvertTo-Json -Depth 8)
+    Invoke-ExpectedScoopUpdateFailure -Scenario 'pre_install interruption'
+    if ((Get-InstalledManifest -AppName 'tyut-keepalive').version -ne '2.0.0') {
+        throw 'Scoop did not restore version 2.0.0 after the interrupted installation.'
+    }
+    if ((Get-InstallInfo -AppName 'tyut-keepalive').url -ne $manifestUrl) {
+        throw 'The interrupted installation changed the active install metadata URL.'
+    }
+    if ((Get-InstalledManifest -AppName 'other-fixture').version -ne '1.0.0') {
+        throw 'The interrupted installation unexpectedly changed another installed app.'
     }
 
     Write-FixtureManifest -ManifestPath $stableManifestPath -Version '3.0.0' -ArchivePath $archives.tyutV3 -Port $port
