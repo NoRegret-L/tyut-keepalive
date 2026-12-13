@@ -156,7 +156,7 @@ def build_msi_archive(version: str, env: dict[str, str], npm: str,
     run([
         npm, "run", "tauri", "--", "build",
         "--config", str(generated_config),
-        "--target", target, "--bundles", "msi",
+        "--target", target, "--bundles", "msi", "--no-sign",
         "--features", "scoop-e2e-test", "--", "--locked",
     ], env, timeout=1800)
 
