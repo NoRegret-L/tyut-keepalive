@@ -296,6 +296,7 @@ def main():
     server_thread = None
     old_gui_process = None
     helper_process = None
+    parent_process = None
     test_data_created = False
     key = None
 
@@ -331,6 +332,315 @@ def main():
         production_config = json.loads(backups[TAURI / "tauri.conf.json"])
         original_test_config = json.loads(backups[TAURI / "tauri.test.conf.json"])
         old_version = production_config["version"]
+        workspace_version = re.search(
+            r'(?ms)^\[workspace\.package\]\n(.*?)(?=^\[|\Z)',
+            original_manifest,
+        )
+        require(workspace_version is not None, "Cargo.toml has no workspace package version")
+        current_version = re.search(r'(?m)^version = "([^"]+)"
+        # Create a fresh test signing identity. Production signing secrets are
+        # explicitly forbidden and are never read by this workflow.
+        key = scratch / "ephemeral-scoop-e2e.key"
+        password = os.urandom(32).hex()
+        signing_env = dict(env)
+        signing_env["TAURI_SIGNING_PRIVATE_KEY_PASSWORD"] = password
+        npm(
+            "run", "tauri", "--", "signer", "generate", "--ci",
+            "-w", key, "-p", password,
+            env=signing_env,
+            capture=True,
+            display="Generate disposable Minisign key [password redacted]",
+        )
+        public_key = key.with_name(key.name + ".pub").read_text(encoding="ascii").strip()
+        require(public_key != production_config["plugins"]["updater"]["pubkey"],
+                "Disposable key unexpectedly matches the production public key")
+        production_config["plugins"]["updater"]["pubkey"] = public_key
+        write_json(TAURI / "tauri.conf.json", production_config)
+
+        old_archive = build_version(
+            old_version, original_manifest, original_lock, original_test_config,
+            production_config, env, scratch, web_root, evidence,
+        )
+        new_archive = build_version(
+            new_version, original_manifest, original_lock, original_test_config,
+            production_config, env, scratch, web_root, evidence,
+        )
+
+        target_manifest = make_manifest(new_version, new_archive, origin)
+        signing_dir = scratch / "signed-target"
+        signing_dir.mkdir()
+        signing_manifest = signing_dir / "tyut-keepalive.json"
+        write_json(signing_manifest, target_manifest)
+        signing_env["TAURI_SIGNING_PRIVATE_KEY"] = str(key)
+        npm(
+            "run", "tauri", "--", "signer", "sign",
+            "--app-version", new_version, signing_manifest,
+            env=signing_env,
+            capture=True,
+            display=f"Sign disposable Scoop manifest for {new_version}",
+        )
+        signature_path = Path(str(signing_manifest) + ".sig")
+        encoded_signature = signature_path.read_text(encoding="ascii").strip()
+        decoded_signature = base64.b64decode(encoded_signature, validate=True).decode("utf-8")
+        require(any(
+            line.startswith("trusted comment:")
+            and f"version:{new_version}" in line.split("\t")
+            and "file:tyut-keepalive.json" in line.split("\t")
+            for line in decoded_signature.splitlines()
+        ), "Tauri signer did not bind the expected manifest filename and version")
+
+        # Remove the private key before installing or launching either app.
+        key.unlink()
+        key.with_name(key.name + ".pub").unlink()
+        signing_env.pop("TAURI_SIGNING_PRIVATE_KEY", None)
+        signing_env.pop("TAURI_SIGNING_PRIVATE_KEY_PASSWORD", None)
+        password = ""
+
+        initial_manifest = make_manifest(old_version, old_archive, origin)
+        web_manifest = web_root / "tyut-keepalive.json"
+        write_json(web_manifest, initial_manifest)
+
+        powershell(
+            "Invoke-RestMethod -Uri 'https://get.scoop.sh' | Invoke-Expression; "
+            "$a = Join-Path $env:SCOOP 'shims\\scoop.ps1'; "
+            "$b = Join-Path $env:SCOOP 'apps\\scoop\\current\\bin\\scoop.ps1'; "
+            "if (-not (Test-Path -LiteralPath $a) -and -not (Test-Path -LiteralPath $b)) "
+            "{ throw 'Scoop bootstrap did not create a PowerShell entry point.' }",
+            env,
+            timeout=180,
+        )
+        scoop_candidates = [
+            scoop_root / "shims" / "scoop.ps1",
+            scoop_root / "apps" / "scoop" / "current" / "bin" / "scoop.ps1",
+        ]
+        scoop_script = next((candidate for candidate in scoop_candidates if candidate.is_file()), scoop_candidates[0])
+        require(scoop_script.is_file(), f"Scoop shim not found under {scoop_root}")
+        scoop_command(scoop_script, ["install", manifest_url], env)
+
+        app_root = scoop_root / "apps" / APP
+        current = app_root / "current"
+        old_gui = current / GUI
+        old_cli = current / CLI
+        installed = json.loads((current / "scoop-manifest.json").read_text(encoding="utf-8"))
+        install_info = json.loads((current / "scoop-install.json").read_text(encoding="utf-8"))
+        require(installed.get("version") == old_version, "Scoop did not install the old test version")
+        require(install_info.get("url") == manifest_url, "Scoop did not retain the test manifest URL")
+        require(old_cli.is_file() and old_gui.is_file(), "Initial Scoop package is missing GUI or CLI")
+
+        data_dir.mkdir(parents=True)
+        test_data_created = True
+        sentinel = data_dir / "scoop-native-e2e-sentinel.txt"
+        sentinel_bytes = b"created by the old test GUI; must survive the Scoop upgrade\n"
+        sentinel.write_bytes(sentinel_bytes)
+
+        gui_log = evidence / "old-gui.log"
+        with gui_log.open("wb") as output:
+            old_gui_process = subprocess.Popen(
+                [str(old_gui)],
+                cwd=current,
+                env=env,
+                stdout=output,
+                stderr=subprocess.STDOUT,
+            )
+        old_status = wait_for_backend(old_cli, old_version, env)
+        write_json(evidence / "old-version.json", {
+            "version": old_version,
+            "gui_started": True,
+            "backend_version": old_status.get("appVersion"),
+            "sentinel_created": sentinel.is_file(),
+        })
+
+        # Stop the real GUI-owned service before handing the installed CLI
+        # helper the update. The helper itself waits for the parent PID to exit.
+        run([str(old_cli), "stop"], env=env, capture=True, display="Stop old Rust CLI service")
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline and cli_status(old_cli, env) is not None:
+            time.sleep(0.25)
+        require(cli_status(old_cli, env) is None, "Old Rust CLI service did not stop")
+        old_gui_process.terminate()
+        old_gui_process.wait(timeout=15)
+        old_gui_process = None
+
+        # A user-owned Scoop setting is deliberately present. The helper must
+        # restore these exact bytes after its app-scoped update.
+        config_path = (
+            scoop_root / "config.json"
+            if (scoop_root / "config.json").is_file()
+            else config_home / "scoop" / "config.json"
+        )
+        config_path.parent.mkdir(parents=True, exist_ok=True)
+        config_value = json.loads(config_path.read_text(encoding="utf-8")) if config_path.exists() else {}
+        config_value["tyut_scoop_e2e_marker"] = "must-be-preserved"
+        config_value["last_update"] = datetime.now(timezone.utc).isoformat()
+        write_json(config_path, config_value)
+        config_before = config_path.read_bytes()
+
+        # Publish the target manifest to the stable test URL and stage the
+        # signed bytes exactly as the GUI backend does before invoking the CLI.
+        target_bytes = signing_manifest.read_bytes()
+        web_manifest.write_bytes(target_bytes)
+        staging = scratch / "staging"
+        staging.mkdir()
+        staged_manifest = staging / "tyut-keepalive.json"
+        staged_signature = staging / "tyut-keepalive.json.sig"
+        shutil.copy2(signing_manifest, staged_manifest)
+        shutil.copy2(signature_path, staged_signature)
+
+        # Match the production helper's app-scoped Scoop behavior: Git is not
+        # available to update unrelated buckets or applications.
+        helper_env = dict(env)
+        helper_env["PATH"] = os.pathsep.join(
+            entry for entry in helper_env.get("PATH", "").split(os.pathsep)
+            if "\\git\\" not in entry.lower()
+        )
+        powershell(
+            "if (Get-Command git -ErrorAction SilentlyContinue) "
+            "{ throw 'Git must be unavailable during the isolated app update.' }",
+            helper_env,
+        )
+
+        parent_process = subprocess.Popen(
+            ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", "Start-Sleep -Seconds 30"],
+            env=helper_env,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        helper_process = subprocess.Popen(
+            [
+                str(old_cli), "scoop-update", str(parent_process.pid),
+                new_version, str(staging), str(old_gui), "false",
+            ],
+            env=helper_env,
+            cwd=current,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+        time.sleep(0.5)
+        parent_process.terminate()
+        parent_process.wait(timeout=10)
+        parent_process = None
+        helper_output, _ = helper_process.communicate(timeout=300)
+        helper_result_code = helper_process.returncode
+        helper_process = None
+        (evidence / "scoop-update-command.log").write_text(
+            helper_output or "",
+            encoding="utf-8",
+        )
+        require(
+            helper_result_code == 0,
+            f"Scoop update helper failed ({helper_result_code}); "
+            f"see scoop-update-command.log and scoop-update.log",
+        )
+
+        new_gui = current / GUI
+        new_cli = current / CLI
+        installed = json.loads((current / "scoop-manifest.json").read_text(encoding="utf-8"))
+        install_info = json.loads((current / "scoop-install.json").read_text(encoding="utf-8"))
+        require(installed.get("version") == new_version, "Scoop current junction did not switch to the new version")
+        require(install_info.get("url") == manifest_url, "Update did not restore the stable manifest URL")
+        require(new_cli.is_file() and new_gui.is_file(), "Updated Scoop package is missing GUI or CLI")
+
+        cli_version = run([str(new_cli), "--version"], env=env, capture=True).stdout.strip()
+        require(new_version in cli_version, f"New CLI version mismatch: {cli_version}")
+        new_status = wait_for_backend(new_cli, new_version, env, timeout=60)
+        require(sentinel.read_bytes() == sentinel_bytes, "Application data was not preserved")
+        require(config_path.read_bytes() == config_before, "Scoop user config was not restored byte-for-byte")
+
+        tasklist = run(
+            ["tasklist.exe", "/FI", f"IMAGENAME eq {GUI}", "/FO", "CSV", "/NH"],
+            env=env,
+            capture=True,
+        ).stdout
+        require(GUI.lower() in tasklist.lower(), "Updated Tauri GUI process is not running")
+
+        scoop_log = data_dir / "scoop-update.log"
+        if scoop_log.is_file():
+            shutil.copy2(scoop_log, evidence / "scoop-update.log")
+        write_json(evidence / "new-version.json", {
+            "version": new_version,
+            "gui_started": True,
+            "backend_version": new_status.get("appVersion"),
+            "cli_version": cli_version,
+            "data_preserved": True,
+            "scoop_config_restored": True,
+            "manifest_url_restored": True,
+        })
+        write_json(evidence / "result.json", {
+            "source_sha": os.environ.get("GITHUB_SHA", ""),
+            "old_version": old_version,
+            "new_version": new_version,
+            "old_archive_sha256": sha256(old_archive),
+            "new_archive_sha256": sha256(new_archive),
+            "ephemeral_public_key_sha256": hashlib.sha256(public_key.encode()).hexdigest(),
+            "real_scoop_install": True,
+            "real_scoop_update": True,
+            "cli_handoff": True,
+            "gui_restart": True,
+            "backend_health_check": True,
+            "data_preserved": True,
+            "scoop_config_restored": True,
+            "production_signing_secrets_used": False,
+        })
+        print(
+            f"Windows native Scoop rehearsal passed: {old_version} -> {new_version}; "
+            "GUI, Rust CLI IPC, rollback metadata, and user config verified.",
+            flush=True,
+        )
+    finally:
+        # Stop both old/new GUI processes and the test service before deleting
+        # the isolated Scoop root or test identity data.
+        if parent_process is not None and parent_process.poll() is None:
+            parent_process.terminate()
+            try:
+                parent_process.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                parent_process.kill()
+        if helper_process is not None and helper_process.poll() is None:
+            helper_process.terminate()
+            try:
+                helper_process.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                helper_process.kill()
+        current_cli = scoop_root / "apps" / APP / "current" / CLI
+        if current_cli.is_file():
+            subprocess.run([str(current_cli), "stop"], env=os.environ | {
+                "SCOOP": str(scoop_root),
+                "XDG_CONFIG_HOME": str(config_home),
+            }, capture_output=True, timeout=15, check=False)
+        subprocess.run(
+            ["taskkill.exe", "/IM", GUI, "/F"],
+            capture_output=True,
+            timeout=15,
+            check=False,
+        )
+        if old_gui_process is not None and old_gui_process.poll() is None:
+            old_gui_process.terminate()
+            try:
+                old_gui_process.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                old_gui_process.kill()
+        if test_data_created:
+            shutil.rmtree(data_dir, ignore_errors=True)
+        if server is not None:
+            server.shutdown()
+            server.server_close()
+        if server_thread is not None:
+            server_thread.join(timeout=5)
+        if key is not None:
+            key.unlink(missing_ok=True)
+            key.with_name(key.name + ".pub").unlink(missing_ok=True)
+        for path, original in backups.items():
+            path.write_bytes(original)
+        shutil.rmtree(scratch, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    main()
+, workspace_version.group(1))
+        require(current_version is not None and current_version.group(1) == old_version,
+                "Tauri and Cargo workspace versions differ")
         new_version = next_patch(old_version)
 
         # Create a fresh test signing identity. Production signing secrets are
