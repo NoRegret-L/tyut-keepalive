@@ -13,10 +13,14 @@ use tauri_plugin_updater::{Update, UpdaterExt};
 
 const ENDPOINT: &str = "https://github.com/NoRegret-L/tyut-keepalive/releases/latest/download/latest.json";
 const DOWNLOAD_PREFIX: &str = "/NoRegret-L/tyut-keepalive/releases/download/";
-#[cfg(windows)]
+#[cfg(all(windows, feature = "scoop-e2e-test"))]
+const SCOOP_MANIFEST_URL: &str = env!("TYUT_E2E_SCOOP_MANIFEST_URL");
+#[cfg(all(windows, feature = "scoop-e2e-test"))]
+const SCOOP_MANIFEST_SIGNATURE_URL: &str = env!("TYUT_E2E_SCOOP_MANIFEST_SIGNATURE_URL");
+#[cfg(all(windows, not(feature = "scoop-e2e-test")))]
 const SCOOP_MANIFEST_URL: &str =
     "https://github.com/NoRegret-L/tyut-keepalive/releases/latest/download/tyut-keepalive.json";
-#[cfg(windows)]
+#[cfg(all(windows, not(feature = "scoop-e2e-test")))]
 const SCOOP_MANIFEST_SIGNATURE_URL: &str =
     "https://github.com/NoRegret-L/tyut-keepalive/releases/latest/download/tyut-keepalive.json.sig";
 
