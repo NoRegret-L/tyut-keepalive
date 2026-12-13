@@ -93,54 +93,8 @@ fn trusted_download(url: &reqwest::Url) -> bool {
 }
 
 #[cfg(windows)]
-fn stable_version(value: &str) -> Option<(u64, u64, u64)> {
-    let mut parts = value.split('.');
-    let major = parts.next()?.parse().ok()?;
-    let minor = parts.next()?.parse().ok()?;
-    let patch = parts.next()?.parse().ok()?;
-    if parts.next().is_some() {
-        return None;
-    }
-    Some((major, minor, patch))
-}
-
-#[cfg(windows)]
 fn validate_scoop_manifest(value: &Value) -> Result<String, String> {
-    let Some(object) = value.as_object() else {
-        return Err("Scoop 发布清单必须是 JSON 对象".into());
-    };
-    let allowed = ["version", "description", "homepage", "license", "url", "hash", "bin", "shortcuts", "notes"];
-    if !object.keys().all(|key| allowed.contains(&key.as_str())) {
-        return Err("Scoop 发布清单包含未审核字段".into());
-    }
-    let version = value
-        .get("version")
-        .and_then(Value::as_str)
-        .ok_or_else(|| "Scoop 发布清单缺少版本".to_string())?;
-    let parsed = stable_version(version).ok_or_else(|| "Scoop 发布版本格式无效".to_string())?;
-    let current = stable_version(env!("CARGO_PKG_VERSION"))
-        .ok_or_else(|| "当前应用版本格式无效".to_string())?;
-    if parsed < current {
-        return Err("Scoop 发布版本低于当前版本，已拒绝降级".into());
-    }
-    let name = format!("TYUT-Keepalive-GUI-v{version}-windows-x64.zip");
-    let expected_url = format!(
-        "https://github.com/NoRegret-L/tyut-keepalive/releases/download/v{version}/{name}"
-    );
-    if value.get("url").and_then(Value::as_str) != Some(expected_url.as_str()) {
-        return Err("Scoop 安装包地址不符合官方发布策略".into());
-    }
-    let hash = value
-        .get("hash")
-        .and_then(Value::as_str)
-        .ok_or_else(|| "Scoop 发布清单缺少 SHA256".to_string())?;
-    if hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return Err("Scoop 发布清单 SHA256 格式无效".into());
-    }
-    if value.get("bin").and_then(Value::as_str) != Some("tyut-keepalive-cli.exe") {
-        return Err("Scoop CLI 入口不符合预期".into());
-    }
-    Ok(version.to_string())
+    crate::update_policy::validate_scoop_manifest(value, None)
 }
 
 #[cfg(windows)]
@@ -449,22 +403,5 @@ mod tests {
         assert_eq!(value["version"], "0.9.1");
         assert_eq!(value["method"], "scoop");
         assert!(value.get("migrationRequired").is_none());
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn scoop_manifest_requires_exact_release_url_and_hash() {
-        let mut value = serde_json::json!({
-            "version": env!("CARGO_PKG_VERSION"),
-            "url": format!("https://github.com/NoRegret-L/tyut-keepalive/releases/download/v{}/TYUT-Keepalive-GUI-v{}-windows-x64.zip", env!("CARGO_PKG_VERSION"), env!("CARGO_PKG_VERSION")),
-            "hash": "a".repeat(64),
-            "bin": "tyut-keepalive-cli.exe"
-        });
-        assert_eq!(validate_scoop_manifest(&value).unwrap(), env!("CARGO_PKG_VERSION"));
-        value["url"] = serde_json::json!("https://example.org/evil.zip");
-        assert!(validate_scoop_manifest(&value).is_err());
-        value["url"] = serde_json::json!(format!("https://github.com/NoRegret-L/tyut-keepalive/releases/download/v{}/TYUT-Keepalive-GUI-v{}-windows-x64.zip", env!("CARGO_PKG_VERSION"), env!("CARGO_PKG_VERSION")));
-        value["hash"] = serde_json::json!("bad");
-        assert!(validate_scoop_manifest(&value).is_err());
     }
 }
