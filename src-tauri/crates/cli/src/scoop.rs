@@ -20,6 +20,9 @@ use std::{
 use tyut_keepalive_ipc as ipc;
 
 const APP: &str = "tyut-keepalive";
+#[cfg(feature = "scoop-e2e")]
+const MANIFEST_URL: &str = env!("TYUT_SCOOP_MANIFEST_URL");
+#[cfg(not(feature = "scoop-e2e"))]
 const MANIFEST_URL: &str =
     "https://github.com/NoRegret-L/tyut-keepalive/releases/latest/download/tyut-keepalive.json";
 const INSTALLER: &str = "$ErrorActionPreference = 'Stop'; [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; $script = Join-Path $env:TEMP ('tyut-scoop-bootstrap-' + $PID + '.ps1'); try { Invoke-WebRequest -UseBasicParsing -Uri 'https://get.scoop.sh' -OutFile $script; Unblock-File -LiteralPath $script; & $script; if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) { exit $LASTEXITCODE } } finally { Remove-Item -LiteralPath $script -Force -ErrorAction SilentlyContinue }";
