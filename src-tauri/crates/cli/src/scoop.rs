@@ -606,6 +606,39 @@ fn recover_failed_update(
     }
 }
 
+fn run_with_update_recovery<T>(
+    root: &Path,
+    previous_version: Option<&str>,
+    backup: Option<&(PathBuf, Vec<u8>)>,
+    operation: impl FnOnce() -> Result<T>,
+) -> Result<T> {
+    match operation() {
+        Ok(value) => Ok(value),
+        Err(error) => match recover_failed_update(root, previous_version, backup) {
+            Ok(()) => Err(error),
+            Err(recovery_error) => Err(error.context(format!(
+                "Scoop 更新失败，恢复过程也未完全成功：{recovery_error:#}"
+            ))),
+        },
+    }
+}
+
+fn rollback_on_failure<T>(
+    root: &Path,
+    previous_version: Option<&str>,
+    operation: impl FnOnce() -> Result<T>,
+) -> Result<T> {
+    match operation() {
+        Ok(value) => Ok(value),
+        Err(error) => match rollback(root, previous_version) {
+            Ok(()) => Err(error),
+            Err(rollback_error) => Err(error.context(format!(
+                "新版本启动或健康检查失败，且版本回滚失败：{rollback_error:#}"
+            ))),
+        },
+    }
+}
+
 fn is_msi_guid(value: &str) -> bool {
     let bytes = value.as_bytes();
     bytes.len() == 38
@@ -728,66 +761,32 @@ fn update_after_parent_exit(
         None
     };
 
-    let update_result = if managed {
-        log("使用已验证的本地清单执行 scoop update tyut-keepalive");
-        run_scoop_app_update(&root)
-    } else {
-        log("使用已验证的本地清单执行 Scoop 首次安装");
-        run_scoop(&root, &["install".into(), local_manifest_url])
-    };
-    if let Err(error) = update_result {
-        if let Err(recovery_error) = recover_failed_update(
-            &root,
-            previous_version.as_deref(),
-            install_info_backup.as_ref(),
-        ) {
-            return Err(error.context(format!(
-                "Scoop 更新失败，恢复过程也未完全成功：{recovery_error:#}"
-            )));
-        }
-        return Err(error);
-    }
+    run_with_update_recovery(
+        &root,
+        previous_version.as_deref(),
+        install_info_backup.as_ref(),
+        || {
+            if managed {
+                log("使用已验证的本地清单执行 scoop update tyut-keepalive");
+                run_scoop_app_update(&root)?;
+            } else {
+                log("使用已验证的本地清单执行 Scoop 首次安装");
+                run_scoop(&root, &["install".into(), local_manifest_url])?;
+            }
 
-    if let Err(error) = set_install_url(&root, MANIFEST_URL) {
-        if let Err(recovery_error) = recover_failed_update(
-            &root,
-            previous_version.as_deref(),
-            install_info_backup.as_ref(),
-        ) {
-            return Err(error.context(format!(
-                "恢复官方 Manifest URL 失败，回滚过程也未完全成功：{recovery_error:#}"
-            )));
-        }
-        return Err(error);
-    }
-    if let Err(error) = verify_installed(&root, &manifest, expected_version) {
-        if let Err(recovery_error) = recover_failed_update(
-            &root,
-            previous_version.as_deref(),
-            install_info_backup.as_ref(),
-        ) {
-            return Err(error.context(format!(
-                "新版本验证失败，回滚过程也未完全成功：{recovery_error:#}"
-            )));
-        }
-        return Err(error);
-    }
+            set_install_url(&root, MANIFEST_URL)
+                .context("恢复官方 Manifest URL 失败")?;
+            verify_installed(&root, &manifest, expected_version)
+                .context("新版本验证失败")?;
 
-    // Restore the old version's metadata as soon as the new version is
-    // verified. A later GUI/health-check rollback must never reactivate a
-    // version whose install URL still points at the temporary loopback server.
-    if let Err(error) = restore_install_info(install_info_backup.as_ref()) {
-        if let Err(recovery_error) = recover_failed_update(
-            &root,
-            previous_version.as_deref(),
-            install_info_backup.as_ref(),
-        ) {
-            return Err(error.context(format!(
-                "旧版本安装记录恢复失败，回滚过程也未完全成功：{recovery_error:#}"
-            )));
-        }
-        return Err(error).context("旧版本安装记录恢复失败，已回滚到旧版本");
-    }
+            // Restore the old version's metadata as soon as the new version is
+            // verified. A later GUI/health-check rollback must never reactivate
+            // a version whose install URL still points at the temporary loopback server.
+            restore_install_info(install_info_backup.as_ref())
+                .context("旧版本安装记录恢复失败")?;
+            Ok(())
+        },
+    )?;
     drop(server);
 
     let current = app_directory.join("current");
@@ -796,29 +795,16 @@ fn update_after_parent_exit(
     let migration = !path_is_within(&legacy_exe, &app_directory);
 
     log("启动 Scoop 管理的新 GUI");
-    let mut gui_process = match Command::new(&gui).spawn() {
-        Ok(process) => process,
-        Err(error) => {
-            if let Err(rollback_error) = rollback(&root, previous_version.as_deref()) {
-                return Err(error).context(format!(
-                    "无法启动 Scoop 版本 GUI，且版本回滚失败：{rollback_error:#}"
-                ));
-            }
-            return Err(error).context("无法启动 Scoop 版本 GUI");
+    let mut gui_process = rollback_on_failure(&root, previous_version.as_deref(), || {
+        let mut process =
+            Command::new(&gui).spawn().context("无法启动 Scoop 版本 GUI")?;
+        if let Err(error) = wait_for_backend(&mut process, expected_version) {
+            let _ = process.kill();
+            let _ = process.wait();
+            return Err(error);
         }
-    };
-    if let Err(error) = wait_for_backend(&mut gui_process, expected_version) {
-        let _ = gui_process.kill();
-        let _ = gui_process.wait();
-        let rollback_error = rollback(&root, previous_version.as_deref()).err();
-        // The outer update() entry point owns the single legacy restart.
-        if let Some(rollback_error) = rollback_error {
-            return Err(error).context(format!(
-                "新 GUI 后台健康检查失败，且版本回滚失败：{rollback_error:#}"
-            ));
-        }
-        return Err(error);
-    }
+        Ok(process)
+    })?;
 
     if migration {
         if !schedule_legacy_msi_cleanup(&root, std::process::id(), &legacy_exe, autostart) {
@@ -832,23 +818,19 @@ fn update_after_parent_exit(
             }
         }
     } else {
-        let result = if autostart {
-            run_cli(&cli, &["autostart", "enable"])
-        } else {
-            run_cli(&cli, &["autostart", "disable"])
-        };
-        if let Err(error) = result {
-            let _ = gui_process.kill();
-            let _ = gui_process.wait();
-            let rollback_error = rollback(&root, previous_version.as_deref()).err();
-            // The outer update() entry point owns the single legacy restart.
-            if let Some(rollback_error) = rollback_error {
-                return Err(error).context(format!(
-                    "恢复开机自启失败，且版本回滚失败：{rollback_error:#}"
-                ));
+        rollback_on_failure(&root, previous_version.as_deref(), || {
+            let result = if autostart {
+                run_cli(&cli, &["autostart", "enable"])
+            } else {
+                run_cli(&cli, &["autostart", "disable"])
+            };
+            if let Err(error) = result {
+                let _ = gui_process.kill();
+                let _ = gui_process.wait();
+                return Err(error);
             }
-            return Err(error);
-        }
+            Ok(())
+        })?;
     }
 
     if migration {
@@ -1119,7 +1101,7 @@ mod tests {
         ));
     }
 
-    fn fake_scoop_root(name: &str, fail_command: bool) -> (PathBuf, PathBuf) {
+    fn fake_scoop_root(name: &str, fail_commands: &[&str]) -> (PathBuf, PathBuf) {
         let root = std::env::temp_dir().join(format!(
             "tyut-scoop-recovery-{}-{name}",
             std::process::id()
@@ -1129,16 +1111,23 @@ mod tests {
         fs::create_dir_all(&shims).unwrap();
         let log = root.join("scoop-command.log");
         let escaped_log = log.to_string_lossy().replace('\'', "''");
-        let fail_marker = if fail_command {
-            "if (Test-Path (Join-Path $env:SCOOP 'fail-scoop-command')) { exit 23 }"
+        let fail_marker = if fail_commands.is_empty() {
+            String::new()
         } else {
-            ""
+            let conditions = fail_commands
+                .iter()
+                .map(|command| format!("$args[0] -eq '{command}'"))
+                .collect::<Vec<_>>()
+                .join(" -or ");
+            format!(
+                "if (({conditions}) -and (Test-Path (Join-Path $env:SCOOP 'fail-scoop-command'))) {{ exit 23 }}"
+            )
         };
         let script = format!(
-            "$ErrorActionPreference = 'Stop'\n[System.IO.File]::WriteAllText('{escaped_log}', ($args -join ' '))\n{fail_marker}\n"
+            "$ErrorActionPreference = 'Stop'\n[System.IO.File]::AppendAllText('{escaped_log}', (($args -join ' ') + [char]10))\n{fail_marker}\n"
         );
         fs::write(shims.join("scoop.ps1"), script).unwrap();
-        if fail_command {
+        if !fail_commands.is_empty() {
             fs::write(root.join("fail-scoop-command"), b"fail").unwrap();
         }
         (root, log)
@@ -1162,7 +1151,7 @@ mod tests {
 
     #[test]
     fn failed_update_recovery_resets_previous_version_and_restores_metadata() {
-        let (root, log) = fake_scoop_root("reset-success", false);
+        let (root, log) = fake_scoop_root("reset-success", &[]);
         let info = app_root(&root).join("0.9.1").join("scoop-install.json");
         let backup = staged_install_info(&info);
 
@@ -1170,7 +1159,7 @@ mod tests {
 
         assert_eq!(
             fs::read_to_string(&log).unwrap(),
-            "reset tyut-keepalive@0.9.1"
+            "reset tyut-keepalive@0.9.1\n"
         );
         assert_eq!(fs::read(&info).unwrap(), backup.1);
         fs::remove_dir_all(&root).unwrap();
@@ -1178,7 +1167,7 @@ mod tests {
 
     #[test]
     fn failed_scoop_reset_still_restores_previous_install_metadata() {
-        let (root, log) = fake_scoop_root("reset-failure", true);
+        let (root, log) = fake_scoop_root("reset-failure", &["reset"]);
         let info = app_root(&root).join("0.9.1").join("scoop-install.json");
         let backup = staged_install_info(&info);
 
@@ -1187,7 +1176,7 @@ mod tests {
         assert!(format!("{error:#}").contains("Scoop 版本回滚失败"));
         assert_eq!(
             fs::read_to_string(&log).unwrap(),
-            "reset tyut-keepalive@0.9.1"
+            "reset tyut-keepalive@0.9.1\n"
         );
         assert_eq!(fs::read(&info).unwrap(), backup.1);
         fs::remove_dir_all(&root).unwrap();
@@ -1195,14 +1184,90 @@ mod tests {
 
     #[test]
     fn failed_first_install_uninstalls_partial_scoop_application() {
-        let (root, log) = fake_scoop_root("first-install", false);
+        let (root, log) = fake_scoop_root("first-install", &["install"]);
         fs::create_dir_all(app_root(&root).join("partial-install")).unwrap();
 
-        recover_failed_update(&root, None, None).unwrap();
+        let error = run_with_update_recovery(&root, None, None, || {
+            run_scoop(&root, &["install".into(), "http://127.0.0.1/fixture".into()])
+        })
+        .unwrap_err();
 
+        assert!(format!("{error:#}").contains("Scoop 命令失败"));
         assert_eq!(
             fs::read_to_string(&log).unwrap(),
-            "uninstall tyut-keepalive"
+            "install http://127.0.0.1/fixture\nuninstall tyut-keepalive\n"
+        );
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn failed_scoop_update_command_rolls_back_and_restores_config_and_install_metadata() {
+        let (root, log) = fake_scoop_root("download-failure", &["update"]);
+        let config = root.join("config.json");
+        let original_config = br#"{ "no_junction": false, "show_update_log": false }"#;
+        fs::write(&config, original_config).unwrap();
+        let info = app_root(&root).join("0.9.1").join("scoop-install.json");
+        let backup = staged_install_info(&info);
+
+        let error = run_with_update_recovery(
+            &root,
+            Some("0.9.1"),
+            Some(&backup),
+            || run_scoop_app_update(&root),
+        )
+        .unwrap_err();
+
+        assert!(format!("{error:#}").contains("Scoop 命令失败"));
+        assert_eq!(
+            fs::read_to_string(&log).unwrap(),
+            "update tyut-keepalive\nreset tyut-keepalive@0.9.1\n"
+        );
+        assert_eq!(fs::read(&config).unwrap(), original_config);
+        assert_eq!(fs::read(&info).unwrap(), backup.1);
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn failed_installed_version_verification_rolls_back_previous_version() {
+        let (root, log) = fake_scoop_root("verify-failure", &[]);
+        let info = app_root(&root).join("0.9.1").join("scoop-install.json");
+        let backup = staged_install_info(&info);
+
+        let error = run_with_update_recovery(
+            &root,
+            Some("0.9.1"),
+            Some(&backup),
+            || -> Result<()> {
+                run_scoop(&root, &["update".into(), APP.into()])?;
+                bail!("simulated installed payload verification failure")
+            },
+        )
+        .unwrap_err();
+
+        assert!(
+            format!("{error:#}").contains("simulated installed payload verification failure")
+        );
+        assert_eq!(
+            fs::read_to_string(&log).unwrap(),
+            "update tyut-keepalive\nreset tyut-keepalive@0.9.1\n"
+        );
+        assert_eq!(fs::read(&info).unwrap(), backup.1);
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn failed_gui_startup_rolls_back_previous_version() {
+        let (root, log) = fake_scoop_root("gui-startup-failure", &[]);
+
+        let error = rollback_on_failure(&root, Some("0.9.1"), || -> Result<()> {
+            bail!("simulated GUI startup failure")
+        })
+        .unwrap_err();
+
+        assert!(format!("{error:#}").contains("simulated GUI startup failure"));
+        assert_eq!(
+            fs::read_to_string(&log).unwrap(),
+            "reset tyut-keepalive@0.9.1\n"
         );
         fs::remove_dir_all(&root).unwrap();
     }

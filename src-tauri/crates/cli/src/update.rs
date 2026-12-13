@@ -143,3 +143,31 @@ pub fn verify_scoop_manifest(
         .map_err(anyhow::Error::msg)?;
     Ok(manifest)
 }
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_tampered_scoop_manifest_signature_before_manifest_use() {
+        let root = std::env::temp_dir().join(format!(
+            "tyut-invalid-scoop-signature-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let manifest = root.join("tyut-keepalive.json");
+        let signature = root.join("tyut-keepalive.json.sig");
+        std::fs::write(&manifest, br#"{}"#).unwrap();
+        std::fs::write(&signature, b"bm90IGEgc2lnbmF0dXJl").unwrap();
+
+        let error = verify_scoop_manifest(&manifest, &signature, "0.9.3").unwrap_err();
+
+        assert!(
+            !format!("{error:#}").contains("Scoop 发布清单字段"),
+            "the malformed signature must be rejected before manifest validation: {error:#}"
+        );
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+}
+
