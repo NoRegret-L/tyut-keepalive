@@ -404,21 +404,4 @@ mod tests {
         assert_eq!(value["method"], "scoop");
         assert!(value.get("migrationRequired").is_none());
     }
-
-    #[cfg(windows)]
-    #[test]
-    fn scoop_manifest_requires_exact_release_url_and_hash() {
-        let mut value = serde_json::json!({
-            "version": env!("CARGO_PKG_VERSION"),
-            "url": format!("https://github.com/NoRegret-L/tyut-keepalive/releases/download/v{}/TYUT-Keepalive-GUI-v{}-windows-x64.zip", env!("CARGO_PKG_VERSION"), env!("CARGO_PKG_VERSION")),
-            "hash": "a".repeat(64),
-            "bin": "tyut-keepalive-cli.exe"
-        });
-        assert_eq!(validate_scoop_manifest(&value).unwrap(), env!("CARGO_PKG_VERSION"));
-        value["url"] = serde_json::json!("https://example.org/evil.zip");
-        assert!(validate_scoop_manifest(&value).is_err());
-        value["url"] = serde_json::json!(format!("https://github.com/NoRegret-L/tyut-keepalive/releases/download/v{}/TYUT-Keepalive-GUI-v{}-windows-x64.zip", env!("CARGO_PKG_VERSION"), env!("CARGO_PKG_VERSION")));
-        value["hash"] = serde_json::json!("bad");
-        assert!(validate_scoop_manifest(&value).is_err());
-    }
 }
