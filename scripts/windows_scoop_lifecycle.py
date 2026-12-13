@@ -140,7 +140,7 @@ def build_msi_archive(version: str, env: dict[str, str], npm: str,
     config = json.loads((TAURI / "tauri.conf.json").read_text(encoding="utf-8"))
     config["bundle"]["targets"] = ["msi"]
     config["bundle"]["createUpdaterArtifacts"] = False
-    config["bundle"]["resources"] = {"../LICENSE": "licenses/LICENSE"}
+    config["bundle"]["resources"] = {"license-evidence/E2E-LICENSE.txt": "licenses/E2E-LICENSE.txt"}
     generated_config.write_text(
         json.dumps(config, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
@@ -159,7 +159,7 @@ def build_msi_archive(version: str, env: dict[str, str], npm: str,
         npm, "run", "tauri", "--", "build",
         "--config", str(generated_config),
         "--target", target, "--bundles", "msi",
-        "--", "--locked", "--features", "scoop-e2e-test",
+        "--features", "scoop-e2e-test", "--", "--locked",
     ], env, timeout=1800)
 
     installers = sorted(msi_dir.rglob("*.msi"))
@@ -327,6 +327,14 @@ def wait_for_status(scoop_root: Path, expected_version: str,
 
 def visible_app_windows() -> list[tuple[int, int, str]]:
     user32 = ctypes.WinDLL("user32", use_last_error=True)
+    user32.IsWindowVisible.argtypes = [wintypes.HWND]
+    user32.IsWindowVisible.restype = wintypes.BOOL
+    user32.GetWindowTextLengthW.argtypes = [wintypes.HWND]
+    user32.GetWindowTextLengthW.restype = ctypes.c_int
+    user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    user32.GetWindowTextW.restype = ctypes.c_int
+    user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    user32.GetWindowThreadProcessId.restype = wintypes.DWORD
     windows: list[tuple[int, int, str]] = []
     callback_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
 
