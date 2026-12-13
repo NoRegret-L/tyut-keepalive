@@ -89,6 +89,11 @@ def bump_patch(version: str) -> str:
     return f"{major}.{minor}.{patch + 1}"
 
 
+def sha256_file(path: Path) -> str:
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
 def verify_lockfile(lock_text: str, expected_version: str) -> None:
     lock = tomllib.loads(lock_text)
     local = {
@@ -205,7 +210,7 @@ def write_manifest(version: str, archive: Path, web_root: Path, port: int) -> Pa
         "homepage": "https://github.com/NoRegret-L/tyut-keepalive",
         "license": "MPL-2.0",
         "url": f"http://127.0.0.1:{port}/archive/{asset}",
-        "hash": hashlib.file_digest(archive.open("rb"), "sha256").hexdigest(),
+        "hash": sha256_file(archive),
         "bin": "tyut-keepalive-cli.exe",
         "shortcuts": [["tyut-keepalive.exe", "TYUT Keepalive"]],
         "notes": "Temporary signed loopback fixture used only by Windows CI.",
@@ -391,6 +396,7 @@ def run_wdio(npm: str, scoop_root: Path, expected_update: str,
     test_env["TYUT_E2E_APP"] = str(gui)
     test_env["TYUT_E2E_EXPECTED_UPDATE"] = expected_update
     test_env["TYUT_E2E_SCREENSHOT"] = str(evidence / f"{phase}-gui.png")
+    test_env["TYUT_E2E_LOG_DIR"] = str(evidence / f"{phase}-wdio-logs")
     log_path = evidence / f"{phase}-webdriver.log"
     result = subprocess.run(
         [npm, "exec", "--", "wdio", "run", "wdio.conf.mjs"],
@@ -540,7 +546,7 @@ def main() -> None:
             "homepage": "https://github.com/NoRegret-L/tyut-keepalive",
             "license": "MPL-2.0",
             "url": f"http://127.0.0.1:{port}/archive/{base_archive.name}",
-            "hash": hashlib.file_digest(base_archive.open("rb"), "sha256").hexdigest(),
+            "hash": sha256_file(base_archive),
             "bin": "tyut-keepalive-cli.exe",
             "shortcuts": [["tyut-keepalive.exe", "TYUT Keepalive"]],
             "notes": "Temporary unsigned initial fixture; the update itself is signed.",
