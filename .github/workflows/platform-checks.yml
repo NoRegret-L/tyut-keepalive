@@ -93,6 +93,11 @@ jobs:
           fi
       - name: Rust unit tests
         run: cargo test --manifest-path src-tauri/Cargo.toml --workspace --locked
+      - name: Test isolated Scoop E2E policy and CLI helper
+        if: runner.os == 'Windows'
+        env:
+          TYUT_SCOOP_MANIFEST_URL: http://127.0.0.1:12345/tyut-keepalive.json
+        run: cargo test --manifest-path src-tauri/Cargo.toml -p tyut-keepalive-cli --features scoop-e2e --locked
       - name: Verify upstream Scoop install/update behavior
         if: runner.os == 'Windows'
         shell: powershell
