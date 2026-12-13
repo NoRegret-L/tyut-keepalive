@@ -12,6 +12,8 @@ on:
       - 'dist/**'
       - 'src-tauri/src/**'
       - 'src-tauri/crates/**'
+      - 'src-tauri/shared/**'
+      - 'scripts/workspace_version.py'
       - 'src-tauri/vendor/**'
       - '.github/workflows/platform-checks.yml'
       - 'src-tauri/Cargo.toml'

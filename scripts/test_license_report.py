@@ -5,6 +5,7 @@ from pathlib import Path
 import tarfile
 import tempfile
 import tomllib
+from workspace_version import workspace_package
 import unittest
 from stage_license_notices import report_sections, render_report, check_report, copy_crate_notices, policy_entries
 
@@ -29,8 +30,9 @@ class LicenseReportTests(unittest.TestCase):
             *approval.get("application_components", []),
         ]
         approved_by_name = {item["name"]: item for item in approved}
+        workspace = tomllib.loads(manifests[0].read_text(encoding="utf-8"))
         for manifest in manifests:
-            package = tomllib.loads(manifest.read_text(encoding="utf-8"))["package"]
+            package = workspace_package(tomllib.loads(manifest.read_text(encoding="utf-8")), workspace)
             record = approved_by_name[package["name"]]
             self.assertEqual(
                 (record["name"], record["version"], record["license"]),

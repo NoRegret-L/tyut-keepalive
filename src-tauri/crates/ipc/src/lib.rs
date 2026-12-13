@@ -8,9 +8,9 @@ use serde_json::{json, Value};
 use std::{fs, io::{BufRead, BufReader, Read, Write}, net::{Ipv4Addr, SocketAddr, TcpStream},
     path::{Path, PathBuf}, process::{Command, Stdio}, sync::Arc, time::{Duration, Instant}};
 
-pub const TEST_BUILD: bool = cfg!(feature = "test-build");
-pub const APP_IDENTIFIER: &str = if TEST_BUILD { "com.tyut.keepalive.test" } else { "com.tyut.keepalive" };
-pub const APP_DISPLAY_NAME: &str = if TEST_BUILD { "TYUT Keepalive Test" } else { "TYUT Keepalive" };
+#[path = "../../../shared/identity.rs"]
+mod identity;
+pub use identity::{APP_DISPLAY_NAME, APP_IDENTIFIER, TEST_BUILD};
 pub const VERSION: u32 = 1;
 const MAX_REQUEST: usize = 64 * 1024;
 const MAX_RESPONSE: usize = 1024 * 1024;

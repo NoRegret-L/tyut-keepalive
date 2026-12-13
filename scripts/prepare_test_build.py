@@ -4,6 +4,7 @@
 import argparse
 import json
 import tomllib
+from workspace_version import workspace_package
 from pathlib import Path
 import shutil
 import uuid
@@ -22,7 +23,7 @@ def isolate_linux_package(manifest_text, lock_text):
     require(manifest["package"]["name"] == old, "unexpected Cargo package identity")
     require(manifest["lib"]["name"] == "tyut_keepalive_lib", "unexpected library identity")
     root = [p for p in lock["package"] if p["name"] == old and "source" not in p]
-    require(len(root) == 1 and root[0]["version"] == manifest["package"]["version"], "unexpected Cargo.lock root package")
+    require(len(root) == 1 and root[0]["version"] == workspace_package(manifest, manifest)["version"], "unexpected Cargo.lock root package")
     require(not any(p["name"] == new for p in lock["package"]), "test package already exists")
     # Exact single replacement: never resolve or upgrade a third-party dependency.
     anchor = f'name = "{old}"'

@@ -6,17 +6,9 @@ pub mod state;
 pub mod telemetry;
 pub mod ownership;
 pub use core::{config, dns};
-pub const TEST_BUILD: bool = cfg!(feature = "test-build");
-pub const APP_IDENTIFIER: &str = if TEST_BUILD {
-    "com.tyut.keepalive.test"
-} else {
-    "com.tyut.keepalive"
-};
-pub const APP_DISPLAY_NAME: &str = if TEST_BUILD {
-    "TYUT Keepalive Test"
-} else {
-    "TYUT Keepalive"
-};
+#[path = "../../../shared/identity.rs"]
+mod identity;
+pub use identity::{APP_DISPLAY_NAME, APP_IDENTIFIER, TEST_BUILD};
 
 pub const PORTAL_URL: &str = "http://219.226.127.250";
 pub const LOGIN_HOST: &str = "https://drcom.tyut.edu.cn:804";
