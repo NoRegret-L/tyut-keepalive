@@ -127,55 +127,72 @@ def set_build_version(version: str, env: dict[str, str]) -> None:
     verify_lockfile((TAURI / "Cargo.lock").read_text(encoding="utf-8"), version)
 
 
-def build_app_and_cli(env: dict[str, str]) -> tuple[Path, Path]:
-    cargo = command("cargo")
-    manifest = str(TAURI / "Cargo.toml")
-    run([
-        cargo, "build", "--manifest-path", manifest, "--release",
-        "--locked", "--features", "scoop-e2e-test",
-    ], env, timeout=1800)
-    run([
-        cargo, "build", "--manifest-path", manifest, "--package",
-        "tyut-keepalive-cli", "--release", "--locked",
-        "--features", "scoop-e2e-test",
-    ], env, timeout=1200)
-    return (
-        TAURI / "target" / "release" / "tyut-keepalive.exe",
-        TAURI / "target" / "release" / "tyut-keepalive-cli.exe",
+def build_msi_archive(version: str, env: dict[str, str], npm: str,
+                       archive_dir: Path, temp_root: Path) -> tuple[Path, Path]:
+    target = "x86_64-pc-windows-msvc"
+    generated_config = TAURI / "tauri.e2e.generated.json"
+    config = json.loads((TAURI / "tauri.conf.json").read_text(encoding="utf-8"))
+    config["bundle"]["targets"] = ["msi"]
+    config["bundle"]["createUpdaterArtifacts"] = False
+    config["bundle"]["resources"] = {"../LICENSE": "licenses/LICENSE"}
+    generated_config.write_text(
+        json.dumps(config, ensure_ascii=False, indent=2) + "\\n",
+        encoding="utf-8",
+        newline="\\n",
     )
 
-
-def build_cli(env: dict[str, str]) -> Path:
     run([
-        command("cargo"), "build", "--manifest-path", str(TAURI / "Cargo.toml"),
-        "--package", "tyut-keepalive-cli", "--release", "--locked",
-        "--features", "scoop-e2e-test",
+        command("python"), str(ROOT / "scripts" / "prepare_cli_sidecar.py"),
+        "--target", target, "--config", str(generated_config),
+        "--scoop-e2e-test",
     ], env, timeout=1200)
-    return TAURI / "target" / "release" / "tyut-keepalive-cli.exe"
+    msi_dir = TAURI / "target" / target / "release" / "bundle" / "msi"
+    if msi_dir.exists():
+        shutil.rmtree(msi_dir)
+    run([
+        npm, "run", "tauri", "--", "build",
+        "--config", str(generated_config),
+        "--target", target, "--bundles", "msi",
+        "--", "--locked", "--features", "scoop-e2e-test",
+    ], env, timeout=1800)
+
+    installers = sorted(msi_dir.rglob("*.msi"))
+    require(len(installers) == 1, f"expected one MSI for {version}, found {installers}")
+    extraction = temp_root / f"msi-extraction-{version}"
+    extraction.mkdir(parents=True, exist_ok=True)
+    log_path = temp_root / f"msiexec-{version}.log"
+    result = captured([
+        command("msiexec.exe"), "/a", str(installers[0]), "/qn",
+        f"TARGETDIR={extraction}", "/l*v", str(log_path),
+    ], env, timeout=300)
+    require(result.returncode == 0, f"MSI administrative extraction failed for {version}: {result.stdout[-4000:]}")
+
+    archive = archive_dir / f"TYUT-Keepalive-GUI-v{version}-windows-x64.zip"
+    run([
+        command("python"), str(ROOT / "scripts" / "package_scoop_windows.py"),
+        "--directory", str(extraction), "--output", str(archive),
+    ], env, timeout=120)
+    return extraction, archive
 
 
-def package_gui(version: str, gui: Path, cli: Path, destination: Path) -> Path:
-    require(gui.is_file() and cli.is_file(), f"missing GUI or CLI binary for {version}")
-    stage = destination.parent / (destination.stem + "-stage")
-    if stage.exists():
-        shutil.rmtree(stage)
-    (stage / "licenses").mkdir(parents=True)
-    shutil.copy2(gui, stage / "tyut-keepalive.exe")
-    shutil.copy2(cli, stage / "tyut-keepalive-cli.exe")
-    shutil.copy2(ROOT / "LICENSE", stage / "licenses" / "LICENSE")
-    with zipfile.ZipFile(destination, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=1) as archive:
-        for path in sorted(stage.rglob("*")):
-            if path.is_file():
-                archive.write(path, path.relative_to(stage).as_posix())
-    with zipfile.ZipFile(destination) as archive:
-        require(archive.testzip() is None, f"corrupt test archive for {version}")
-        names = set(archive.namelist())
-        require(
-            {"tyut-keepalive.exe", "tyut-keepalive-cli.exe", "licenses/LICENSE"} <= names,
-            f"incomplete test archive for {version}",
-        )
-    shutil.rmtree(stage)
-    return destination
+def package_failed_gui(version: str, good_extraction: Path, bad_cli: Path,
+                       stub_gui: Path, archive_dir: Path, temp_root: Path,
+                       env: dict[str, str]) -> Path:
+    gui_matches = list(good_extraction.rglob("tyut-keepalive.exe"))
+    cli_matches = list(good_extraction.rglob("tyut-keepalive-cli.exe"))
+    require(len(gui_matches) == 1 and len(cli_matches) == 1
+            and gui_matches[0].parent == cli_matches[0].parent,
+            "healthy MSI extraction does not contain adjacent GUI and CLI files")
+    stage = temp_root / f"bad-package-{version}"
+    shutil.copytree(gui_matches[0].parent, stage)
+    shutil.copy2(stub_gui, stage / "tyut-keepalive.exe")
+    shutil.copy2(bad_cli, stage / "tyut-keepalive-cli.exe")
+    archive = archive_dir / f"TYUT-Keepalive-GUI-v{version}-windows-x64.zip"
+    run([
+        command("python"), str(ROOT / "scripts" / "package_scoop_windows.py"),
+        "--directory", str(stage), "--output", str(archive),
+    ], env, timeout=120)
+    return archive
 
 
 def write_manifest(version: str, archive: Path, web_root: Path, port: int) -> Path:
