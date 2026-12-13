@@ -123,7 +123,7 @@ function Invoke-IsolatedScoopAppUpdate {
 function Invoke-ExpectedScoopUpdateFailure {
     param([Parameter(Mandatory = $true)][string]$Scenario)
 
-    $configPath = Join-Path $env:XDG_CONFIG_HOME 'scoop\\config.json'
+    $configPath = Join-Path $env:XDG_CONFIG_HOME 'scoop\config.json'
     $configBefore = if (Test-Path -LiteralPath $configPath) {
         [System.IO.File]::ReadAllBytes($configPath)
     } else {
