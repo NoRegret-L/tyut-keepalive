@@ -137,9 +137,9 @@ def build_msi_archive(version: str, env: dict[str, str], npm: str,
     config["bundle"]["createUpdaterArtifacts"] = False
     config["bundle"]["resources"] = {"../LICENSE": "licenses/LICENSE"}
     generated_config.write_text(
-        json.dumps(config, ensure_ascii=False, indent=2) + "\\n",
+        json.dumps(config, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
-        newline="\\n",
+        newline="\n",
     )
 
     run([
