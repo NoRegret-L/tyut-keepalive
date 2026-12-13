@@ -1,0 +1,67 @@
+name: Windows Scoop native lifecycle
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/scoop-native-e2e.yml'
+      - '.github/workflows/platform-checks.yml'
+      - 'scripts/scoop_native_e2e.py'
+      - 'scripts/prepare_cli_sidecar.py'
+      - 'scripts/package_scoop_windows.py'
+      - 'src-tauri/crates/cli/Cargo.toml'
+      - 'src-tauri/crates/cli/src/scoop.rs'
+      - 'src-tauri/crates/cli/src/update.rs'
+      - 'src-tauri/src/update_policy.rs'
+      - 'src-tauri/tauri.test.conf.json'
+      - 'src-tauri/tauri.conf.json'
+      - 'src-tauri/Cargo.lock'
+      - 'package-lock.json'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-scoop-native-e2e
+  cancel-in-progress: false
+
+jobs:
+  windows-scoop-native:
+    if: github.repository == 'NoRegret-L/tyut-keepalive' && github.ref == 'refs/heads/main' && github.actor == 'NoRegret-L' && github.triggering_actor == 'NoRegret-L'
+    runs-on: windows-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          shared-key: platform-release
+          cache-bin: false
+      - name: Install locked frontend tooling
+        run: npm ci
+      - name: Validate repository security policy
+        run: python scripts/check_security.py
+      - name: Check rehearsal script syntax
+        run: python -m py_compile scripts/scoop_native_e2e.py scripts/prepare_cli_sidecar.py
+      - name: Build two isolated versions and exercise real Scoop handoff
+        run: python scripts/scoop_native_e2e.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-scoop-native-evidence
+          path: ${{ runner.temp }}/tyut-scoop-native-evidence/
+          if-no-files-found: warn
+          retention-days: 14
