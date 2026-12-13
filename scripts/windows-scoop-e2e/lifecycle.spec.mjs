@@ -52,7 +52,13 @@ describe("TYUT Keepalive Windows Scoop lifecycle", () => {
       },
       { timeout: 15000, timeoutMsg: "GUI did not request confirmation before updating" }
     );
-    await browser.acceptAlert();
+    try {
+      await browser.acceptAlert();
+    } catch (error) {
+      // The update deliberately closes the GUI; the host-side lifecycle assertions
+      // determine whether the confirmation actually started the update.
+      console.log("WebDriver session ended as the GUI exited: " + error);
+    }
     console.log("Accepted real GUI Scoop update to " + expected);
   });
 });
