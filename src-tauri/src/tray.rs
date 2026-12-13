@@ -7,7 +7,8 @@ use tauri::{
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     AppHandle, Emitter, Manager,
 };
-use serde_json::{json, Value};
+use serde_json::Value;
+use tyut_keepalive_ipc::Command;
 
 static TRAY_AVAILABLE: AtomicBool = AtomicBool::new(false);
 struct TrayUi { status: MenuItem<tauri::Wry>, reconnect: MenuItem<tauri::Wry>, pause: MenuItem<tauri::Wry>, resume: MenuItem<tauri::Wry> }
@@ -80,9 +81,14 @@ pub(crate) fn create_tray(app: &AppHandle) -> tauri::Result<()> {
             "show" => show(app),
             "settings" => { show(app); let _ = app.emit("open-settings", ()); }
             "reconnect" | "pause" | "resume" => {
-                let command = event.id.as_ref().to_string();
+                let command = match event.id.as_ref() {
+                    "reconnect" => Command::Reconnect,
+                    "pause" => Command::Pause,
+                    "resume" => Command::Resume,
+                    _ => return,
+                };
                 tauri::async_runtime::spawn(async move {
-                    if crate::state::request(json!({"command":command})).await.is_err() {
+                    if crate::state::request(command).await.is_err() {
                         crate::log("后台命令未完成");
                     }
                 });

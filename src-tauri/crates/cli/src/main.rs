@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 //! The foreground CLI and GUI's private child-process protocol share this host.
 use anyhow::{anyhow, bail, Context, Result};
-use serde::Deserialize;
 use serde_json::{json, Value};
-use tyut_keepalive_ipc as ipc;
+use tyut_keepalive_ipc::{self as ipc, Command};
 // Reuse the reviewed native platform backends without the Tauri plugin.
 #[path = "../../../vendor/tauri-plugin-power-monitor/src/platform/mod.rs"]
 mod platform;
@@ -29,10 +28,8 @@ use tyut_keepalive_core::{
     APP_IDENTIFIER,
 };
 
-use ipc::VERSION as PROTOCOL_VERSION;
 // Bound untrusted input, not network behavior. Requests contain only scalar
 // controls, DNS addresses or credentials; responses use the journal's own cap.
-const MAX_REQUEST_BYTES: usize = 64 * 1024;
 const HELP: &str = "TYUT Keepalive Rust CLI (development)\n\
   setup              设置账号和密码（隐藏密码）\n\
   clear              删除已保存凭据\n\
@@ -178,36 +175,17 @@ impl Drop for Host {
 }
 
 // No Debug implementation: requests may carry passwords.
-#[derive(Deserialize)]
-#[serde(tag = "command", rename_all = "kebab-case", deny_unknown_fields)]
-enum Command {
-    Status, Telemetry, DnsList, DnsSet { servers: Vec<String> },
-    Reconnect, Pause, Resume, Setup { account: String, password: String },
-    Clear, Notifications { enabled: bool }, Shutdown, Suspend, Wake,
-    AutostartStatus, AutostartSet { enabled: bool },
-}
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Request {
-    version: u32,
-    request: Command,
-}
-fn decode(line: &[u8]) -> Result<Command> {
-    let req: Request = serde_json::from_slice(line).map_err(|_| anyhow!("请求格式无效"))?;
-    anyhow::ensure!(req.version == PROTOCOL_VERSION, "IPC 协议版本不匹配");
-    Ok(req.request)
-}
 fn frame(input: &mut impl BufRead) -> Result<Option<Vec<u8>>> {
     let mut line = Vec::new();
-    let n = input.take((MAX_REQUEST_BYTES + 1) as u64).read_until(b'\n', &mut line)?;
+    let n = input.take((ipc::MAX_REQUEST_BYTES + 1) as u64).read_until(b'\n', &mut line)?;
     if n == 0 { return Ok(None); }
-    anyhow::ensure!(n <= MAX_REQUEST_BYTES && line.last() == Some(&b'\n'), "请求过大或缺少换行");
+    anyhow::ensure!(n <= ipc::MAX_REQUEST_BYTES && line.last() == Some(&b'\n'), "请求过大或缺少换行");
     Ok(Some(line))
 }
 fn respond(output: &mut impl Write, result: Result<Value>) -> Result<()> {
     let value = match result {
-        Ok(data) => json!({"version": PROTOCOL_VERSION, "ok": true, "data": data}),
-        Err(error) => json!({"version": PROTOCOL_VERSION, "ok": false, "error": error.to_string()}),
+        Ok(data) => json!({"version": ipc::VERSION, "ok": true, "data": data}),
+        Err(error) => json!({"version": ipc::VERSION, "ok": false, "error": error.to_string()}),
     };
     serde_json::to_writer(&mut *output, &value)?;
     output.write_all(b"\n")?;
@@ -224,7 +202,7 @@ fn serve(dir: PathBuf) -> Result<()> {
     let mut output = stdout.lock();
     // Logs use stderr; stdout contains exactly one JSON response per request.
     while let Some(line) = frame(&mut input)? {
-        let command = decode(&line);
+        let command = ipc::decode_request(&line);
         let stopping = matches!(&command, Ok(Command::Shutdown));
         respond(&mut output, command.and_then(|c| host.dispatch(c)))?;
         if stopping { break; }
@@ -236,8 +214,7 @@ fn daemon(dir: PathBuf, human: bool) -> Result<()> {
     let mut host = Host::start(dir.clone(), human)?;
     let server = ipc::server::Server::bind(&dir)?;
     loop {
-        if server.accept(|value| {
-            let command = serde_json::from_value::<Command>(value).map_err(|_| anyhow!("IPC 请求无效"));
+        if server.accept(|command| {
             let stop = matches!(&command, Ok(Command::Shutdown));
             (command.and_then(|c| host.dispatch(c)), stop)
         })? { break; }
@@ -296,11 +273,11 @@ fn main_result() -> Result<()> {
         ["daemon"] => daemon(dir, false)?,
         ["start"] => { println!("{}", ipc::ensure_running(&std::env::current_exe()?)?); }
         ["status"] | ["status", "--json"] => println!("{}", ipc::status()?),
-        ["stop"] => { ipc::call(json!({"command":"shutdown"}))?; }
-        ["pause"] => { ipc::call(json!({"command":"pause"}))?; }
-        ["resume"] => { ipc::call(json!({"command":"resume"}))?; }
-        ["reconnect"] => { ipc::call(json!({"command":"reconnect"}))?; }
-        ["logs"] => println!("{}", ipc::call(json!({"command":"telemetry"}))?),
+        ["stop"] => { ipc::call(Command::Shutdown)?; }
+        ["pause"] => { ipc::call(Command::Pause)?; }
+        ["resume"] => { ipc::call(Command::Resume)?; }
+        ["reconnect"] => { ipc::call(Command::Reconnect)?; }
+        ["logs"] => println!("{}", ipc::call(Command::Telemetry)?),
         ["autostart", "status"] => println!("{}", autostart(None)?),
         ["autostart", "enable"] => println!("{}", autostart(Some(true))?),
         ["autostart", "disable"] => println!("{}", autostart(Some(false))?),
@@ -313,7 +290,7 @@ fn main_result() -> Result<()> {
             eprintln!("Linux 凭据保存为当前用户独占文件（非加密），无需解锁系统密钥库。");
             let password = rpassword::prompt_password("校园网密码：").context("无法从终端读取密码")?;
             if ipc::status().is_ok() {
-                ipc::call(json!({"command":"setup","account":account.trim(),"password":password}))?;
+                ipc::call(Command::Setup { account: account.trim().to_string(), password })?;
             } else {
                 let _lease = ServiceLock::acquire(&dir)?;
                 credentials::save(&dir.join("config.enc"), &encoded(&account, &password)?)?;
@@ -324,7 +301,7 @@ fn main_result() -> Result<()> {
             println!("凭据已保存到系统凭据库。");
         }
         ["clear"] => {
-            if ipc::status().is_ok() { ipc::call(json!({"command":"clear"}))?; }
+            if ipc::status().is_ok() { ipc::call(Command::Clear)?; }
             else { let _lease = ServiceLock::acquire(&dir)?; credentials::clear(&dir.join("config.enc"))?; }
             println!("凭据已清除。");
             #[cfg(target_os = "linux")]
@@ -345,14 +322,14 @@ fn main_result() -> Result<()> {
             println!("旧密钥库记录已清除。");
         }
         ["dns", "list"] => {
-            let value = if ipc::status().is_ok() { ipc::call(json!({"command":"dns-list"}))? }
+            let value = if ipc::status().is_ok() { ipc::call(Command::DnsList)? }
                 else { json!(dns_list(&dir)) };
             println!("{}", serde_json::to_string_pretty(&value)?);
         },
         ["dns", "set", servers @ ..] => {
             let values = servers.iter().map(|s| s.to_string()).collect::<Vec<_>>();
             let servers = dns::parse_servers(&values)?;
-            if ipc::status().is_ok() { ipc::call(json!({"command":"dns-set","servers":values}))?; }
+            if ipc::status().is_ok() { ipc::call(Command::DnsSet { servers: values })?; }
             else { let _lease = ServiceLock::acquire(&dir)?; dns::save_servers(&dir.join("settings.json"), &servers)?; }
             println!("DNS 配置已保存。");
         }
@@ -372,16 +349,16 @@ mod tests {
     use super::*;
     #[test]
     fn protocol_rejects_invalid_version_without_echoing_input() {
-        assert!(matches!(decode(br#"{"version":1,"request":{"command":"status"}}"#), Ok(Command::Status)));
-        assert!(decode(br#"{"version":2,"request":{"command":"status"}}"#).is_err());
-        let bad = decode(br#"{"version":1,"request":{"command":"setup","account":"secret-account"}}"#);
+        assert!(matches!(ipc::decode_request(br#"{"version":1,"request":{"command":"status"}}"#), Ok(Command::Status)));
+        assert!(ipc::decode_request(br#"{"version":2,"request":{"command":"status"}}"#).is_err());
+        let bad = ipc::decode_request(br#"{"version":1,"request":{"command":"setup","account":"secret-account"}}"#);
         assert!(matches!(bad, Err(e) if !e.to_string().contains("secret-account")));
     }
     #[test]
     fn frame_requires_bounded_complete_line() {
         assert_eq!(frame(&mut &b"{}\n"[..]).unwrap().unwrap(), b"{}\n");
         assert!(frame(&mut &b"{}"[..]).is_err());
-        assert!(frame(&mut &vec![b'x'; MAX_REQUEST_BYTES+1][..]).is_err());
+        assert!(frame(&mut &vec![b'x'; ipc::MAX_REQUEST_BYTES+1][..]).is_err());
         assert!(frame(&mut &b""[..]).unwrap().is_none());
     }
 }
