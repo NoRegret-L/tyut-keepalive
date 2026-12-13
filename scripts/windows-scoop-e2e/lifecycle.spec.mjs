@@ -37,7 +37,11 @@ describe("TYUT Keepalive Windows Scoop lifecycle", () => {
       await browser.saveScreenshot(process.env.TYUT_E2E_SCREENSHOT);
     }
 
-    await install.click();
+    try {
+      await install.click();
+    } catch (error) {
+      if (!String(error).toLowerCase().includes("alert")) throw error;
+    }
     await browser.waitUntil(
       async () => {
         try {
