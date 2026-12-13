@@ -21,6 +21,8 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 [features]
 # Explicitly opt in; no dependency changes and no effect on official builds.
 test-build = ["tyut-keepalive-ipc/test-build"]
+# Disposable Windows-only native Scoop lifecycle rehearsal; never used by release builds.
+scoop-e2e = ["test-build"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
