@@ -295,6 +295,7 @@ def main():
     server = None
     server_thread = None
     old_gui_process = None
+    helper_process = None
     test_data_created = False
     key = None
 
@@ -396,12 +397,19 @@ def main():
 
         powershell(
             "Invoke-RestMethod -Uri 'https://get.scoop.sh' | Invoke-Expression; "
-            "if (-not (Test-Path -LiteralPath (Join-Path $env:SCOOP 'shims\\scoop.ps1'))) "
-            "{ throw 'Scoop bootstrap did not create the expected PowerShell shim.' }",
+            "$a = Join-Path $env:SCOOP 'shims\\scoop.ps1'; "
+            "$b = Join-Path $env:SCOOP 'apps\\scoop\\current\\bin\\scoop.ps1'; "
+            "if (-not (Test-Path -LiteralPath $a) -and -not (Test-Path -LiteralPath $b)) "
+            "{ throw 'Scoop bootstrap did not create a PowerShell entry point.' }",
             env,
             timeout=180,
         )
-        require(scoop_script.is_file(), f"Scoop shim not found: {scoop_script}")
+        scoop_candidates = [
+            scoop_root / "shims" / "scoop.ps1",
+            scoop_root / "apps" / "scoop" / "current" / "bin" / "scoop.ps1",
+        ]
+        scoop_script = next((candidate for candidate in scoop_candidates if candidate.is_file()), scoop_candidates[0])
+        require(scoop_script.is_file(), f"Scoop shim not found under {scoop_root}")
         scoop_command(scoop_script, ["install", manifest_url], env)
 
         app_root = scoop_root / "apps" / APP
@@ -450,7 +458,11 @@ def main():
 
         # A user-owned Scoop setting is deliberately present. The helper must
         # restore these exact bytes after its app-scoped update.
-        config_path = config_home / "scoop" / "config.json"
+        config_path = (
+            scoop_root / "config.json"
+            if (scoop_root / "config.json").is_file()
+            else config_home / "scoop" / "config.json"
+        )
         config_path.parent.mkdir(parents=True, exist_ok=True)
         config_value = json.loads(config_path.read_text(encoding="utf-8")) if config_path.exists() else {}
         config_value["tyut_scoop_e2e_marker"] = "must-be-preserved"
@@ -482,28 +494,37 @@ def main():
             helper_env,
         )
 
-        exited_parent = subprocess.Popen(["cmd.exe", "/c", "exit 0"], env=helper_env)
-        exited_parent.wait(timeout=5)
-        helper_result = subprocess.run(
+        parent_process = subprocess.Popen(
+            ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", "Start-Sleep -Seconds 30"],
+            env=helper_env,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        helper_process = subprocess.Popen(
             [
-                str(old_cli), "scoop-update", str(exited_parent.pid),
+                str(old_cli), "scoop-update", str(parent_process.pid),
                 new_version, str(staging), str(old_gui), "false",
             ],
             env=helper_env,
             cwd=current,
-            capture_output=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
             text=True,
             encoding="utf-8",
             errors="replace",
-            timeout=300,
         )
+        time.sleep(0.5)
+        parent_process.terminate()
+        parent_process.wait(timeout=10)
+        helper_output, _ = helper_process.communicate(timeout=300)
+        helper_result_code = helper_process.returncode
+        helper_process = None
         (evidence / "scoop-update-command.log").write_text(
-            (helper_result.stdout or "") + "\n" + (helper_result.stderr or ""),
+            helper_output or "",
             encoding="utf-8",
         )
         require(
-            helper_result.returncode == 0,
-            f"Scoop update helper failed ({helper_result.returncode}); "
+            helper_result_code == 0,
+            f"Scoop update helper failed ({helper_result_code}); "
             f"see scoop-update-command.log and scoop-update.log",
         )
 
@@ -576,6 +597,12 @@ def main():
             timeout=15,
             check=False,
         )
+        if helper_process is not None and helper_process.poll() is None:
+            helper_process.terminate()
+            try:
+                helper_process.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                helper_process.kill()
         if old_gui_process is not None and old_gui_process.poll() is None:
             old_gui_process.terminate()
             try:
