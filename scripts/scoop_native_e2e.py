@@ -615,6 +615,12 @@ def main():
             timeout=15,
             check=False,
         )
+        subprocess.run(
+            ["taskkill.exe", "/IM", CLI, "/F"],
+            capture_output=True,
+            timeout=15,
+            check=False,
+        )
         if old_gui_process is not None and old_gui_process.poll() is None:
             old_gui_process.terminate()
             try:
