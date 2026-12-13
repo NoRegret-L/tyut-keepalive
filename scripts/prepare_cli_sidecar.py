@@ -16,6 +16,8 @@ p.add_argument("--scoop-e2e", action="store_true", help="Build the disposable Wi
 a = p.parse_args()
 if a.test_build and a.scoop_e2e:
     p.error("--test-build and --scoop-e2e are mutually exclusive")
+if a.scoop_e2e and a.target != "x86_64-pc-windows-msvc":
+    p.error("--scoop-e2e is available only for Windows x64")
 targets = ["aarch64-apple-darwin", "x86_64-apple-darwin"] if a.target == "universal-apple-darwin" else [a.target]
 extension = ".exe" if "windows" in a.target else ""
 name = "tyut-keepalive-cli"
