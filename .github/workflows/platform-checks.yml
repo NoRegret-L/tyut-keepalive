@@ -6,7 +6,7 @@ on:
         required: true
         type: string
       development_fast:
-        description: Separate Linux static checks and combine macOS native checks for development CI
+        description: Run static checks once on Linux and combine macOS native checks for development CI
         required: false
         type: boolean
         default: false
@@ -14,7 +14,8 @@ permissions:
   contents: read
 jobs:
   # Static checks require neither Rust nor native WebView libraries. Run them
-  # immediately on Linux; retain the same cross-OS checks on Windows/macOS.
+  # once on Linux for development matrix runs. Standalone and release calls
+  # retain cross-OS static checks.
   fast:
     if: startsWith(inputs.os, 'ubuntu-')
     runs-on: ${{ inputs.os }}
@@ -65,7 +66,7 @@ jobs:
           shared-key: ${{ inputs.development_fast && startsWith(inputs.os, 'macos-') && 'platform-macos-combined' || 'platform-unit' }}
           cache-bin: false
       - name: Check frontend
-        if: ${{ !inputs.development_fast || !startsWith(inputs.os, 'ubuntu-') }}
+        if: ${{ !inputs.development_fast }}
         run: |
           npm run check:html
           node --check dist/main.js
@@ -94,19 +95,9 @@ jobs:
         run: scripts/test_scoop_upstream.ps1
       # In development only, use one macOS runner for both native profiles.
       # The actual link check is still mandatory, not replaced by cargo check.
-      - name: Link macOS release binary (detect missing native symbols)
+      - name: Build and link macOS release targets (detect missing native symbols)
         if: inputs.development_fast && runner.os == 'macOS'
-        run: cargo build --manifest-path src-tauri/Cargo.toml --release --locked --bin tyut-keepalive
-      - name: Compile macOS release configuration
-        if: inputs.development_fast && runner.os == 'macOS'
-        run: cargo check --manifest-path src-tauri/Cargo.toml --release --locked
-      - name: Save resolved lockfile
-        if: always() && runner.os == 'Linux'
-        uses: actions/upload-artifact@v4
-        with:
-          name: cargo-lock
-          path: src-tauri/Cargo.lock
-          if-no-files-found: error
+        run: cargo build --manifest-path src-tauri/Cargo.toml --release --locked
   release_checks:
     if: ${{ !startsWith(inputs.os, 'ubuntu-') && (!inputs.development_fast || !startsWith(inputs.os, 'macos-')) }}
     runs-on: ${{ inputs.os }}
@@ -124,10 +115,11 @@ jobs:
           workspaces: src-tauri
           shared-key: platform-release
           cache-bin: false
-      - name: Link macOS release binary (detect missing native symbols)
+      - name: Build and link macOS release targets (detect missing native symbols)
         if: runner.os == 'macOS'
-        run: cargo build --manifest-path src-tauri/Cargo.toml --release --locked --bin tyut-keepalive
-      - name: Compile release configuration
+        run: cargo build --manifest-path src-tauri/Cargo.toml --release --locked
+      - name: Compile Windows release configuration
+        if: runner.os == 'Windows'
         run: cargo check --manifest-path src-tauri/Cargo.toml --release --locked
   audit:
     if: startsWith(inputs.os, 'ubuntu-')
@@ -190,13 +182,5 @@ jobs:
           else
             test "$RELEASE" = success
           fi
-          if [[ "$DEVELOPMENT_FAST" == true && "$PLATFORM" == ubuntu-* ]]; then
-            test "$FAST" = success
-          else
-            test "$FAST" = skipped
-          fi
-          if [[ "$PLATFORM" == ubuntu-* ]]; then
-            test "$AUDIT" = success
-          else
-            test "$AUDIT" = skipped
-          fi
+          test "$FAST" = skipped
+          test "$AUDIT" = skipped
