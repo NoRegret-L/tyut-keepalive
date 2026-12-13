@@ -120,10 +120,11 @@ def set_build_version(version: str, env: dict[str, str]) -> None:
     )
 
     # Refresh only local workspace package entries; registry dependencies remain locked.
-    run([
+    metadata = captured([
         command("cargo"), "metadata", "--manifest-path", str(TAURI / "Cargo.toml"),
         "--format-version", "1",
     ], env, timeout=180)
+    require(metadata.returncode == 0, "cargo metadata failed: " + metadata.stdout[-2000:])
     verify_lockfile((TAURI / "Cargo.lock").read_text(encoding="utf-8"), version)
 
 
@@ -472,7 +473,6 @@ def main() -> None:
         build_env["TYUT_E2E_SCOOP_MANIFEST_SIGNATURE_URL"] = signature_endpoint
 
         npm = command("npm.cmd")
-        npx = command("npx.cmd")
         result_data["base_version"] = version_from_workspace(originals[cargo_path].decode("utf-8"))
         base_version = str(result_data["base_version"])
         good_version = bump_patch(base_version)
