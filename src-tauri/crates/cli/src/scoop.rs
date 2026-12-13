@@ -1124,7 +1124,7 @@ mod tests {
             )
         };
         let script = format!(
-            "$ErrorActionPreference = 'Stop'\n[System.IO.File]::AppendAllText('{escaped_log}', (($args -join ' ') + [Environment]::NewLine))\n{fail_marker}\n"
+            "$ErrorActionPreference = 'Stop'\n[System.IO.File]::AppendAllText('{escaped_log}', (($args -join ' ') + [char]10))\n{fail_marker}\n"
         );
         fs::write(shims.join("scoop.ps1"), script).unwrap();
         if !fail_commands.is_empty() {
