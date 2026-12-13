@@ -1159,7 +1159,7 @@ mod tests {
 
         assert_eq!(
             fs::read_to_string(&log).unwrap(),
-            "reset tyut-keepalive@0.9.1"
+            "reset tyut-keepalive@0.9.1\n"
         );
         assert_eq!(fs::read(&info).unwrap(), backup.1);
         fs::remove_dir_all(&root).unwrap();
@@ -1176,7 +1176,7 @@ mod tests {
         assert!(format!("{error:#}").contains("Scoop 版本回滚失败"));
         assert_eq!(
             fs::read_to_string(&log).unwrap(),
-            "reset tyut-keepalive@0.9.1"
+            "reset tyut-keepalive@0.9.1\n"
         );
         assert_eq!(fs::read(&info).unwrap(), backup.1);
         fs::remove_dir_all(&root).unwrap();
