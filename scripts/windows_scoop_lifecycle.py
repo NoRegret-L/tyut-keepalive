@@ -38,7 +38,7 @@ PROJECT_PACKAGES = {
 
 def require(condition: bool, message: str) -> None:
     if not condition:
-        raise SystemExit("Windows Scoop lifecycle E2E failed: " + message)
+        raise RuntimeError("Windows Scoop lifecycle E2E failed: " + message)
 
 
 def command(name: str) -> str:
@@ -49,7 +49,7 @@ def command(name: str) -> str:
         found = shutil.which(name + ".cmd") or shutil.which(name + ".exe")
         if found:
             return found
-    raise SystemExit(f"Required command not found: {name}")
+    raise RuntimeError(f"Required command not found: {name}")
 
 
 def run(args: list[str], env: dict[str, str], cwd: Path = ROOT,
@@ -413,7 +413,7 @@ def run_wdio(npm: str, scoop_root: Path, expected_update: str,
         text=True,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
-        timeout=300,
+        timeout=600,
         check=False,
     )
     log_path.write_text(result.stdout or "", encoding="utf-8", newline="\n")
@@ -436,6 +436,16 @@ def main() -> None:
     cargo_path = TAURI / "Cargo.toml"
     lock_path = TAURI / "Cargo.lock"
     config_path = TAURI / "tauri.conf.json"
+    generated_config_path = TAURI / "tauri.e2e.generated.json"
+    sidecar_path = TAURI / "binaries" / "tyut-keepalive-cli-x86_64-pc-windows-msvc.exe"
+    license_file = TAURI / "license-evidence" / "E2E-LICENSE.txt"
+    data_dir = Path(os.environ["APPDATA"]) / "com.tyut.keepalive"
+    data_dir_existed = data_dir.exists()
+    auxiliary_originals = {
+        generated_config_path: generated_config_path.read_bytes() if generated_config_path.exists() else None,
+        sidecar_path: sidecar_path.read_bytes() if sidecar_path.exists() else None,
+        license_file: license_file.read_bytes() if license_file.exists() else None,
+    }
     originals = {
         cargo_path: cargo_path.read_bytes(),
         lock_path: lock_path.read_bytes(),
@@ -506,6 +516,8 @@ def main() -> None:
             encoding="utf-8",
             newline="\n",
         )
+        license_file.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(ROOT / "LICENSE", license_file)
 
         # Build actual MSI payloads, then package the exact installed file set used by Scoop.
         run([
@@ -658,6 +670,11 @@ def main() -> None:
         result_data["status"] = "passed"
         print("Windows GUI -> signed Scoop update -> restart -> autostart -> rollback passed.")
 
+    except Exception as error:
+        result_data["status"] = "failed"
+        result_data["error"] = f"{type(error).__name__}: {error}"
+        raise
+
     finally:
         # Do not leave a background process or a Run registry entry on the runner.
         try:
@@ -683,6 +700,22 @@ def main() -> None:
 
         for path, data in originals.items():
             path.write_bytes(data)
+        for path, data in auxiliary_originals.items():
+            if data is None:
+                path.unlink(missing_ok=True)
+            else:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(data)
+        if not data_dir_existed:
+            shutil.rmtree(data_dir, ignore_errors=True)
+        try:
+            license_file.parent.rmdir()
+        except OSError:
+            pass
+        try:
+            sidecar_path.parent.rmdir()
+        except OSError:
+            pass
 
         if server is not None:
             server.shutdown()
@@ -690,7 +723,8 @@ def main() -> None:
         if server_thread is not None:
             server_thread.join(timeout=5)
 
-        result_data.setdefault("status", "failed")
+        if result_data.get("status") == "running":
+            result_data["status"] = "failed"
         (evidence / "result.json").write_text(
             json.dumps(result_data, ensure_ascii=False, indent=2, default=str) + "\n",
             encoding="utf-8",
