@@ -14,7 +14,7 @@ from workspace_version import workspace_package
 ROOT = Path(__file__).resolve().parent.parent
 CONFIG = ROOT / "src-tauri/tauri.conf.json"
 ENDPOINT = "https://github.com/NoRegret-L/tyut-keepalive/releases/latest/download/latest.json"
-COMMANDS = ["get_status", "get_dns_servers", "set_dns_servers", "get_telemetry", "set_notifications", "reconnect", "set_paused", "reset_credentials", "setup_credentials", "set_autostart", "is_autostart", "quit", "hide_window", "update_enabled", "check_update", "install_update", "run_speed_test"]
+COMMANDS = ["get_status","get_dns_servers","set_dns_servers","get_telemetry","set_notifications","reconnect","set_paused","reset_credentials","setup_credentials","set_autostart","is_autostart","quit","hide_window","update_enabled","check_update","install_update","run_speed_test"]
 PERMISSIONS = {"core:event:allow-listen", "core:event:allow-unlisten", "core:app:allow-version",
                *("allow-" + c.replace("_", "-") for c in COMMANDS)}
 
@@ -31,8 +31,8 @@ class LocalHTML(HTMLParser):
             require(values.get("src") == "./main.js", "unexpected or inline script")
         for name in ("src", "href", "action", "formaction"):
             value = values.get(name, "")
-            require(not re.match(r"^(?:[A-Za-z][A-Za-z0-9+.-]*:|//)", value.strip()), "external resource or form action")
-        handle_start_endtag = handle_starttag
+            require(not re.match(r"^(?:[a-zA-Z][a-zA-Z0-9+.-]*:|//)", value.strip()), "external resource or form action")
+    handle_startendtag = handle_starttag
 
 
 def main():
@@ -71,7 +71,7 @@ def main():
     updater = cfg["plugins"]["updater"]
     require(updater["endpoints"] == [ENDPOINT], "unexpected update endpoint")
     require(updater["requireSignedVersion"] is True and updater["allowDowngrades"] is False
-            and updater["dangerousInssecureTransportProtocol"] is False, "unsafe updater settings")
+            and updater["dangerousInsecureTransportProtocol"] is False, "unsafe updater settings")
     require(cfg["bundle"]["createUpdaterArtifacts"] is False, "default build must not require a signing key")
     version = cfg["version"]
     require(re.fullmatch(r"\d+\.\d+\.\d+", version), "app must use a stable semantic version")
@@ -106,7 +106,7 @@ def main():
             lines = key.splitlines()
             require(len(lines) == 2, "unexpected Minisign public key format")
             raw = base64.b64decode(lines[1], validate=True)
-            require(len(raw) == 42 and raw[2] == b"E", "invalid Minisign public key")
+            require(len(raw) == 42 and raw[:2] == b"Ed", "invalid Minisign public key")
             key_id = raw[2:10][::-1].hex().upper()
             require(lines[0].endswith(key_id), "public key ID mismatch")
         except (ValueError, TypeError, UnicodeError):

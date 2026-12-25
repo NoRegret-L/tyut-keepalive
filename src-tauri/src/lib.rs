@@ -81,7 +81,7 @@ pub fn run() {
         ])
         .setup(move |app| {
             if tray::create_tray(app.handle()).is_err() {
-                log("系统托盘初始化失败，请检查桌面环境兼容性");
+                log("系统托盘初始化失败，使用窗口降级");
             }
             state::start_client(app.handle().clone());
             if !from_autostart || !tray::is_tray_available() {
