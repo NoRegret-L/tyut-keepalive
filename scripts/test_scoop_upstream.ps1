@@ -133,7 +133,7 @@ function Get-InstallInfo {
     param([Parameter(Mandatory = $true)][string]$AppName)
     $path = Join-Path $env:SCOOP "apps\$AppName\current\scoop-install.json"
     if (-not (Test-Path -LiteralPath $path)) {
-        throw "Scoop did not create expected metadata file: $path"
+        throw "Scoop did not create expected install metadata file: $path"
     }
     return [System.IO.File]::ReadAllText($path) | ConvertFrom-Json
 }
@@ -251,7 +251,11 @@ try {
     }
 
     Write-Host 'Checking Scoop running-process skip detection...'
-    $blockingExe = Join-Path $env:SCOOP 'apps\tyut-keepalive\current\tyut-keepalive-cli.exe'
+    $configPath = Join-Path $env:XDG_CONFIG_HOME 'scoop\config.json'
+    $config = [System.IO.File]::ReadAllText($configPath) | ConvertFrom-Json
+    $config | Add-Member -MemberType NoteProperty -Name 'last_update' -Value ([DateTime]::Now.ToString('o')) -Force
+    Write-Utf8NoBom -Path $configPath -Content ($config | ConvertTo-Json -Depth 16)
+    $blockingExe = Join-Path $appRoot '3.0.0\tyut-keepalive-cli.exe'
     Copy-Item -LiteralPath (Join-Path $env:WINDIR 'System32\ping.exe') -Destination $blockingExe -Force
     $blocker = Start-Process -FilePath $blockingExe -ArgumentList '-n', '40', '127.0.0.1' -PassThru -WindowStyle Hidden
     try {
