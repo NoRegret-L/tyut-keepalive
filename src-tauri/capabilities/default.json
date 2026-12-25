@@ -24,6 +24,7 @@
     "allow-hide-window",
     "allow-update-enabled",
     "allow-check-update",
-    "allow-install-update"
+    "allow-install-update",
+    "allow-run-speed-test"
   ]
 }

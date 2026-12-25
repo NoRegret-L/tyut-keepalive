@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 mod commands;
+mod speedtest;
 mod state;
 mod tray;
 #[cfg(windows)]
@@ -76,6 +77,7 @@ pub fn run() {
             updates::check_update,
             updates::install_update,
             commands::hide_window,
+            commands::run_speed_test,
         ])
         .setup(move |app| {
             if tray::create_tray(app.handle()).is_err() {

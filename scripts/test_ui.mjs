@@ -135,3 +135,16 @@ test("About page presents a normal update action without migration UI", () => {
   assert.match(html, /id="installUpdate" class="primary" type="button" disabled>更新应用/);
   assert.doesNotMatch(html, /迁移/);
 });
+
+test("overview speed test exposes only latency and download without upload", () => {
+  const main = readFileSync(new URL("../dist/main.js", import.meta.url), "utf8");
+  const html = readFileSync(new URL("../dist/index.html", import.meta.url), "utf8");
+  assert.match(html, /id="startSpeedTest"/);
+  assert.match(html, /<dt>HTTP 时延<\/dt><dd id="speedLatency">/);
+  assert.match(html, /<dt>下载速度<\/dt><dd id="speedDownload">/);
+  assert.doesNotMatch(html, /上传速度|上行速度/);
+  assert.match(main, /invoke\("run_speed_test"\)/);
+  assert.match(main, /" ms"/);
+  assert.match(main, /" MB\/s"/);
+  assert.doesNotMatch(main, /uploadMbPerSec|上传速度/);
+});

@@ -10,6 +10,7 @@ const listen = tauri?.event?.listen;
 let ready = false;
 let updatesEnabled = false;
 let updateBusy = false;
+let speedBusy = false;
 let pendingUpdate = null;
 let currentStatus = null;
 let scheduleReceivedAt = 0;
@@ -148,6 +149,7 @@ function updateControls() {
   $("copyDiagnostic").disabled = busy || updateBusy || !$("diagnosticText").value;
   $("checkUpdate").disabled = !ready || busy || updateBusy || !updatesEnabled;
   $("installUpdate").disabled = !ready || busy || updateBusy || !updatesEnabled || !pendingUpdate;
+  $("startSpeedTest").disabled = !ready || busy || updateBusy || speedBusy;
   const policy = keepaliveControls(currentStatus);
   $("pauseToggle").disabled = !ready || busy || updateBusy || !currentStatus;
   setText("pauseToggle", policy.paused ? "恢复保活" : "暂停保活");
@@ -467,6 +469,34 @@ $("installUpdate").addEventListener("click", async () => {
   } catch (error) {
     $("updateStatus").textContent = String(error);
   } finally { updateBusy = false; updateControls(); }
+});
+$("startSpeedTest").addEventListener("click", async () => {
+  if (!ready || busy || updateBusy || speedBusy) return;
+  speedBusy = true;
+  updateControls();
+  $("speedLatency").textContent = "测量中…";
+  $("speedDownload").textContent = "测量中…";
+  $("speedTestHint").textContent = "正在连接清华大学 TUNA 镜像站，最多读取 20 MB 且不保存文件。";
+  try {
+    const result = await invoke("run_speed_test");
+    const latency = result?.latencyMs;
+    const download = result?.downloadMbPerSec;
+    $("speedLatency").textContent = typeof latency === "number" && Number.isFinite(latency)
+      ? latency.toFixed(1) + " ms" : "—";
+    $("speedDownload").textContent = typeof download === "number" && Number.isFinite(download)
+      ? download.toFixed(2) + " MB/s" : "—";
+    const errors = [result?.latencyError, result?.downloadError].filter(Boolean);
+    $("speedTestHint").textContent = errors.length
+      ? "部分测速失败：" + errors.join("；") + "。仅测 HTTP 时延与下载速度，不测上传。"
+      : "已完成测速（目标：" + (result?.target || "清华大学 TUNA 镜像站") + "），不测上传。";
+  } catch (error) {
+    $("speedLatency").textContent = "—";
+    $("speedDownload").textContent = "—";
+    $("speedTestHint").textContent = "测速失败：" + String(error);
+  } finally {
+    speedBusy = false;
+    updateControls();
+  }
 });
 async function initUpdates() {
   try {

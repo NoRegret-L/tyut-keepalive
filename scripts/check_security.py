@@ -14,7 +14,7 @@ from workspace_version import workspace_package
 ROOT = Path(__file__).resolve().parent.parent
 CONFIG = ROOT / "src-tauri/tauri.conf.json"
 ENDPOINT = "https://github.com/NoRegret-L/tyut-keepalive/releases/latest/download/latest.json"
-COMMANDS = ["get_status","get_dns_servers","set_dns_servers","get_telemetry","set_notifications","reconnect","set_paused","reset_credentials","setup_credentials","set_autostart","is_autostart","quit","hide_window","update_enabled","check_update","install_update"]
+COMMANDS = ["get_status","get_dns_servers","set_dns_servers","get_telemetry","set_notifications","reconnect","set_paused","reset_credentials","setup_credentials","set_autostart","is_autostart","quit","hide_window","update_enabled","check_update","install_update","run_speed_test"]
 PERMISSIONS = {"core:event:allow-listen", "core:event:allow-unlisten", "core:app:allow-version",
                *("allow-" + c.replace("_", "-") for c in COMMANDS)}
 
@@ -33,6 +33,7 @@ class LocalHTML(HTMLParser):
             value = values.get(name, "")
             require(not re.match(r"^(?:[a-zA-Z][a-zA-Z0-9+.-]*:|//)", value.strip()), "external resource or form action")
     handle_startendtag = handle_starttag
+
 
 def main():
     parser = argparse.ArgumentParser()

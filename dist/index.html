@@ -71,6 +71,17 @@
             <p id="storageStatus" class="muted">等待后台记录</p>
           </details>
         </article>
+        <article class="card summary-card" aria-labelledby="speedTestTitle">
+          <div class="section-heading"><h3 id="speedTestTitle">网络测速</h3><span class="muted" id="speedTestTarget">清华大学 TUNA 镜像站</span></div>
+          <dl class="summary-metrics">
+            <div><dt>HTTP 时延</dt><dd id="speedLatency">—</dd></div>
+            <div><dt>下载速度</dt><dd id="speedDownload">—</dd></div>
+          </dl>
+          <p class="muted" id="speedTestHint">手动测速：3 次小请求取时延中位数，单次最多读取 20 MB 且不保存文件；不测上传。</p>
+          <div class="actions">
+            <button id="startSpeedTest" class="primary" type="button" disabled>开始测速</button>
+          </div>
+        </article>
         <p class="footnote">隐藏窗口后仍在后台运行；暂停不注销网络，休眠唤醒不会自动解除暂停。</p>
       </section>
       <section id="page-logs" aria-labelledby="logsTitle" hidden>
