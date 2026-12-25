@@ -6,6 +6,7 @@ use anyhow::{bail, ensure, Context, Result};
 use serde_json::Value;
 use std::{
     env, fs,
+    ffi::OsString,
     io::{Read, Write},
     net::TcpListener,
     path::{Path, PathBuf},
@@ -175,6 +176,19 @@ fn scoop_script(root: &Path) -> Option<PathBuf> {
     .find(|path| path.is_file())
 }
 
+fn scoop_child_path(root: &Path) -> OsString {
+    let mut paths = vec![root.join("shims")];
+    if let Some(existing) = env::var_os("PATH") {
+        paths.extend(env::split_paths(&existing));
+    }
+    env::join_paths(paths).unwrap_or_else(|_| env::var_os("PATH").unwrap_or_default())
+}
+
+fn scoop_output_reports_running_process(output: &str) -> bool {
+    let lower = output.to_ascii_lowercase();
+    lower.contains("running process detected") || lower.contains("skip updating")
+}
+
 fn powershell(root: &Path, args: &[&str]) -> Result<std::process::Output> {
     let mut command = Command::new("powershell.exe");
     command.args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass"]);
@@ -219,17 +233,26 @@ fn run_scoop(root: &Path, args: &[String]) -> Result<()> {
     command.arg(script);
     command.args(args);
     command.env("SCOOP", root);
+    command.env("PATH", scoop_child_path(root));
     let output = command.output().context("无法执行 Scoop")?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    // Scoop's running-process guard returns exit code 0 after printing
+    // "Running process detected, skip updating.", so status alone is not enough.
+    if scoop_output_reports_running_process(&stdout)
+        || scoop_output_reports_running_process(&stderr)
+    {
+        log(&format!("{stdout}\n{stderr}"));
+        bail!("Scoop 检测到应用进程仍在运行，已跳过更新；请完全退出应用后重试");
+    }
     if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let stdout = String::from_utf8_lossy(&output.stdout);
         let details = if stderr.trim().is_empty() { stdout } else { stderr };
         bail!(
             "Scoop 命令失败：{}",
             details.chars().take(3000).collect::<String>()
         );
     }
-    if !output.stdout.is_empty() {
+    if !stdout.is_empty() {
         log(&String::from_utf8_lossy(&output.stdout));
     }
     Ok(())
@@ -470,6 +493,22 @@ fn restore_install_info(backup: Option<&(PathBuf, Vec<u8>)>) -> Result<()> {
     Ok(())
 }
 
+fn cleanup_stale_updater_copies_in(directory: &Path, current_exe: &Path) {
+    let Ok(entries) = fs::read_dir(directory) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with("tyut-keepalive-updater-")
+            && name.ends_with(".exe")
+            && entry.path() != current_exe
+        {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+}
+
 fn wait_for_parent(pid: u32) -> Result<()> {
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
@@ -503,11 +542,91 @@ fn wait_for_service_stopped() -> Result<()> {
     Ok(())
 }
 
+fn app_running_processes(root: &Path) -> Result<Vec<(u32, String, String)>> {
+    let current = app_root(root).join("current");
+    if !current.is_dir() {
+        return Ok(Vec::new());
+    }
+    // Scoop's test_running_process matches process paths against the resolved
+    // current junction, so compare against the physical version directory.
+    let physical = fs::canonicalize(&current).unwrap_or_else(|_| current.clone());
+    let prefix = format!(
+        "{}\\",
+        physical
+            .to_string_lossy()
+            .replace('/', "\\")
+            .trim_end_matches('\\')
+            .to_lowercase()
+    );
+    let script = r#"Get-Process | Where-Object { $_.Path } | ForEach-Object { "$($_.Id)`t$($_.ProcessName)`t$($_.Path)" }"#;
+    let output = Command::new("powershell.exe")
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-Command",
+            script,
+        ])
+        .output()
+        .context("无法检查旧版应用进程")?;
+    ensure!(
+        output.status.success(),
+        "检查旧版应用进程失败：{}",
+        String::from_utf8_lossy(&output.stderr)
+            .chars()
+            .take(500)
+            .collect::<String>()
+    );
+    Ok(String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter_map(|line| {
+            let mut fields = line.splitn(3, '\t');
+            let pid = fields.next()?.trim().parse::<u32>().ok()?;
+            let name = fields.next()?.trim().to_string();
+            let path = fields.next()?.trim().to_string();
+            (path.replace('/', "\\").to_lowercase().starts_with(&prefix))
+                .then_some((pid, name, path))
+        })
+        .collect())
+}
+
+fn wait_for_app_processes_exit(root: &Path) -> Result<()> {
+    let deadline = Instant::now() + Duration::from_secs(12);
+    loop {
+        let processes = app_running_processes(root)?;
+        if processes.is_empty() {
+            return Ok(());
+        }
+        for (pid, name, _) in &processes {
+            if name == "tyut-keepalive" || name == "tyut-keepalive-cli" {
+                let _ = Command::new("taskkill.exe")
+                    .args(["/PID", &pid.to_string(), "/F"])
+                    .output();
+            }
+        }
+        ensure!(
+            Instant::now() < deadline,
+            "旧版应用进程仍在运行，Scoop 会跳过更新：{}",
+            processes
+                .iter()
+                .map(|(pid, name, path)| format!("{name} ({pid}) {path}"))
+                .take(3)
+                .collect::<Vec<_>>()
+                .join("；")
+        );
+        thread::sleep(Duration::from_millis(200));
+    }
+}
+
 fn verify_installed(root: &Path, expected: &Value, version: &str) -> Result<()> {
     let installed = installed_manifest(root).context("Scoop 未保存已安装应用清单")?;
     ensure!(
         is_managed_by_us(root) && &installed == expected,
-        "Scoop 安装结果与已验证的官方清单不一致"
+        "Scoop 安装结果与已验证的官方清单不一致（已安装版本 {:?}，托管={}，目标版本 {}）",
+        installed["version"].as_str(),
+        is_managed_by_us(root),
+        version
     );
     ensure!(
         installed["version"].as_str() == Some(version),
@@ -743,6 +862,7 @@ fn update_after_parent_exit(
         !scoop_no_junction_enabled(&root),
         "检测到 Scoop 配置 NO_JUNCTION=true；当前更新器依赖 current junction，已安全停止且未修改安装"
     );
+    wait_for_app_processes_exit(&root)?;
 
     let previous_version = current_version(&root);
     let app_directory = app_root(&root);
@@ -849,6 +969,9 @@ pub fn update(
     legacy_exe: &Path,
     autostart: bool,
 ) -> Result<()> {
+    if let (Ok(directory), Ok(current)) = (ipc::data_dir(), env::current_exe()) {
+        cleanup_stale_updater_copies_in(&directory, &current);
+    }
     if let Err(error) = wait_for_parent(parent_pid) {
         let _ = fs::remove_dir_all(staging);
         return Err(error);
@@ -1099,6 +1222,46 @@ mod tests {
             Path::new("C:/Users/Test/scoop/apps/tyut-keepalive-old/app.exe"),
             Path::new("C:/Users/Test/scoop/apps/tyut-keepalive")
         ));
+    }
+
+    #[test]
+    fn scoop_child_path_prepends_root_shims() {
+        let path = scoop_child_path(Path::new("C:/Users/Test/scoop"));
+        let first = env::split_paths(&path).next().unwrap();
+        assert_eq!(
+            first.to_string_lossy().replace('/', "\\").to_lowercase(),
+            "c:\\users\\test\\scoop\\shims"
+        );
+    }
+
+    #[test]
+    fn scoop_running_process_skip_output_is_detected() {
+        let skip = "Updating 'tyut-keepalive' (0.9.1 -> 0.9.2)\nERROR The following instances of \"tyut-keepalive\" are still running. Close them and try again.\nRunning process detected, skip updating.\n";
+        assert!(scoop_output_reports_running_process(skip));
+        assert!(!scoop_output_reports_running_process(
+            "Updating 'tyut-keepalive' (0.9.1 -> 0.9.2)\n'tyut-keepalive' (0.9.1) was installed successfully!"
+        ));
+    }
+
+    #[test]
+    fn stale_updater_copies_are_removed_except_current() {
+        let root = std::env::temp_dir().join(format!(
+            "tyut-updater-cleanup-test-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let current = root.join("tyut-keepalive-updater-1.exe");
+        let stale = root.join("tyut-keepalive-updater-2.exe");
+        let unrelated = root.join("tyut-keepalive-cli.exe");
+        for path in [&current, &stale, &unrelated] {
+            fs::write(path, b"binary").unwrap();
+        }
+        cleanup_stale_updater_copies_in(&root, &current);
+        assert!(current.is_file());
+        assert!(!stale.exists());
+        assert!(unrelated.is_file());
+        let _ = fs::remove_dir_all(&root);
     }
 
     fn fake_scoop_root(name: &str, fail_commands: &[&str]) -> (PathBuf, PathBuf) {
