@@ -53,3 +53,9 @@ pub(crate) fn hide_window(app: AppHandle) {
         else { let _ = window.minimize(); }
     }
 }
+#[tauri::command]
+pub(crate) async fn run_speed_test() -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(crate::speedtest::measure)
+        .await
+        .map_err(|_| "测速任务已退出".to_string())?
+}

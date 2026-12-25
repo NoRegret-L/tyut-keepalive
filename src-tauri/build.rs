@@ -20,6 +20,7 @@ fn main() {
                 "update_enabled",
                 "check_update",
                 "install_update",
+                "run_speed_test",
             ]),
         ),
     ).expect("Tauri security manifest generation failed");

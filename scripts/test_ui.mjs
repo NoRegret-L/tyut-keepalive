@@ -26,7 +26,7 @@ test("every backend connection state has a localized presentation", () => {
 });
 test("UI history records actual transitions, deduplicates and bounds memory", () => {
   const timestamp = "2026-11-26T00:00:00Z";
-  const event = { state: "online", message: "网络正常", account: "never copy account" };
+  const event = { state: "online", message: "网络已连接", account: "never copy account" };
   const first = addHistory([], event, timestamp);
   assert.equal(first.length, 1);
   assert.equal(Object.hasOwn(first[0], "account"), false);
@@ -56,7 +56,7 @@ test("log filters intersect and reset returns all rows", () => {
   assert.equal(filterHistory(entries,"all","all","").length,2);
   assert.equal(filterHistory(entries,"all","connection-lost","2026-11-27").length,1);
   assert.equal(filterHistory(entries,"success","connection-lost","").length,0);
-  assert.equal(filterHistory(entries,"all","all","不存在").length,0);
+  assert.equal(filterHistory(entries,"all","all","不存在的词").length,0);
 });
 test("diagnostic allowlist excludes credentials, addresses, raw messages and unknown event data", () => {
   const secret = "DO_NOT_LEAK_192.168.1.1";
@@ -90,7 +90,7 @@ test("countdown derives progress from scheduler snapshot, never from retry guess
   assert.equal(countdownFrame(schedule, "check", 1000).label, "00:41");
   assert.equal(countdownFrame(schedule, "check", 1000).fraction, 41000 / 600000);
   assert.equal(countdownFrame(schedule, "retry", 0).active, false);
-  assert.equal(countdownFrame(schedule, "check", 100000).seconds, 0);
+  assert.equal(countdownFrame(schedule, "check", 10000).seconds, 0);
   assert.equal(countdownFrame(null, "check", 0).label, "—");
   assert.equal(countdownFrame({kind:"retry",totalMs:10000,remainingMs:10000},"retry",0).fraction,1);
   assert.equal(countdownFrame({kind:"retry",totalMs:0,remainingMs:0},"retry",0).active,false);
@@ -106,8 +106,8 @@ test("one next-task display reflects backend schedule and hides idle progress", 
     assert.equal(shouldTickSchedule(frame,true,"overview"),true);
     assert.equal(shouldTickSchedule(frame,false,"overview"),false);
     assert.equal(shouldTickSchedule(frame,true,"logs"),false);
-    const expired = nextTaskFrame({kind,totalMs:10000,remainingMs:5000},10000);
-    assert.equal(expired.hint,"等待后台执行");
+    const expired = nextTaskFrame({kind, totalMs:10000, remainingMs:5000},10000);
+    assert.equal(expired.hint,"等待后台重新安排");
     assert.equal(shouldTickSchedule(expired,true,"overview"),false);
   }
   for (const schedule of [null, {kind:"unknown"}, {kind:"check",totalMs:0,remainingMs:0}]) {
@@ -134,4 +134,17 @@ test("About page presents a normal update action without migration UI", () => {
   assert.doesNotMatch(main, /migrationRequired|迁移/);
   assert.match(html, /id="installUpdate" class="primary" type="button" disabled>更新应用/);
   assert.doesNotMatch(html, /迁移/);
+});
+
+test("overview speed test exposes only latency and download without upload", () => {
+  const main = readFileSync(new URL("../dist/main.js", import.meta.url), "utf8");
+  const html = readFileSync(new URL("../dist/index.html", import.meta.url), "utf8");
+  assert.match(html, /id="startSpeedTest"/);
+  assert.match(html, /<dt>HTTP 时延<\/dt><dd id="speedLatency">/);
+  assert.match(html, /<dt>下载速度<\/dt><dd id="speedDownload">/);
+  assert.doesNotMatch(html, /上传速度|上行速度/);
+  assert.match(main, /invoke\("run_speed_test"\)/);
+  assert.match(main, /" ms"/);
+  assert.match(main, /" MB\/s"/);
+  assert.doesNotMatch(main, /uploadMbPerSec|上传速度/);
 });

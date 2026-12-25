@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 mod commands;
+mod speedtest;
 mod state;
 mod tray;
 #[cfg(windows)]
@@ -76,10 +77,11 @@ pub fn run() {
             updates::check_update,
             updates::install_update,
             commands::hide_window,
+            commands::run_speed_test,
         ])
         .setup(move |app| {
             if tray::create_tray(app.handle()).is_err() {
-                log("系统托盘初始化失败，使用窗口降级");
+                log("系统托盘初始化失败，请检查桌面环境兼容性");
             }
             state::start_client(app.handle().clone());
             if !from_autostart || !tray::is_tray_available() {
