@@ -250,7 +250,33 @@ try {
         throw 'A second app changed during the targeted update sequence.'
     }
 
-    Write-Host 'Scoop upstream install metadata, URL updates, targeted update, reset and config restoration passed.'
+    Write-Host 'Checking Scoop running-process skip detection...'
+    $configPath = Join-Path $env:XDG_CONFIG_HOME 'scoop\config.json'
+    $config = [System.IO.File]::ReadAllText($configPath) | ConvertFrom-Json
+    $config | Add-Member -MemberType NoteProperty -Name 'last_update' -Value ([DateTime]::Now.ToString('o')) -Force
+    Write-Utf8NoBom -Path $configPath -Content ($config | ConvertTo-Json -Depth 16)
+    $blockingExe = Join-Path $appRoot '3.0.0\tyut-keepalive-cli.exe'
+    Copy-Item -LiteralPath (Join-Path $env:WINDIR 'System32\ping.exe') -Destination $blockingExe -Force
+    $blocker = Start-Process -FilePath $blockingExe -ArgumentList '-n', '40', '127.0.0.1' -PassThru -WindowStyle Hidden
+    try {
+        Write-FixtureManifest -ManifestPath $stableManifestPath -Version '4.0.0' -ArchivePath $archives.tyutV3 -Port $port
+        $skipOutput = & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $script:ScoopScript update tyut-keepalive 2>&1 | Out-String
+        $skipExitCode = $LASTEXITCODE
+        if ($skipExitCode -ne 0) {
+            throw "Scoop returned $skipExitCode instead of a silent skip while an app process was running: $skipOutput"
+        }
+        if ($skipOutput -notmatch 'Running process detected, skip updating') {
+            throw "Expected Scoop to skip updating while an app process is running; got: $skipOutput"
+        }
+        if ((Get-InstalledManifest -AppName 'tyut-keepalive').version -ne '3.0.0') {
+            throw 'Scoop changed the installed version despite detecting a running process.'
+        }
+    } finally {
+        if (-not $blocker.HasExited) { Stop-Process -Id $blocker.Id -Force }
+        Remove-Item -LiteralPath $blockingExe -Force -ErrorAction SilentlyContinue
+    }
+
+    Write-Host 'Scoop upstream install metadata, URL updates, targeted update, reset, running-process check and config restoration passed.'
 } finally {
     if ($null -ne $server -and -not $server.HasExited) {
         Stop-Process -Id $server.Id -Force

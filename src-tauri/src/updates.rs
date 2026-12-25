@@ -270,6 +270,14 @@ pub(crate) async fn install_update(
         let cli = tyut_keepalive_ipc::bundled_cli().map_err(|_| "缺少内置 Rust CLI".to_string())?;
         let legacy_executable =
             std::env::current_exe().map_err(|_| "无法定位当前应用".to_string())?;
+        // Scoop's test_running_process matches any process whose Path is under
+        // apps/tyut-keepalive/current. Launching the helper from that directory
+        // makes Scoop detect the helper itself and silently skip the update.
+        let helper = data_dir.join(format!(
+            "tyut-keepalive-updater-{}-{nonce}.exe",
+            std::process::id()
+        ));
+        fs::copy(&cli, &helper).map_err(|_| "无法准备 Scoop 更新辅助进程".to_string())?;
         let parent_pid = std::process::id().to_string();
         let staging_arg = staging.to_string_lossy().into_owned();
         let legacy_arg = legacy_executable.to_string_lossy().into_owned();
@@ -284,16 +292,18 @@ pub(crate) async fn install_update(
             Ok(value) => match value.as_bool() {
                 Some(enabled) => enabled,
                 None => {
+                    let _ = fs::remove_file(&helper);
                     let _ = fs::remove_dir_all(&staging);
                     return Err("无法读取开机自启状态，已取消更新".into());
                 }
             },
             Err(error) => {
+                let _ = fs::remove_file(&helper);
                 let _ = fs::remove_dir_all(&staging);
                 return Err(error);
             }
         };
-        let mut command = Command::new(&cli);
+        let mut command = Command::new(&helper);
         command.args([
             "scoop-update",
             &parent_pid,
@@ -306,12 +316,14 @@ pub(crate) async fn install_update(
         command.stdout(Stdio::from(log_clone));
         command.stderr(Stdio::from(log_file));
         if let Err(error) = crate::state::request(tyut_keepalive_ipc::Command::Shutdown).await {
+            let _ = fs::remove_file(&helper);
             let _ = fs::remove_dir_all(&staging);
             return Err(error);
         }
         use std::os::windows::process::CommandExt;
         command.creation_flags(0x00000008 | 0x00000200 | 0x08000000);
         if let Err(error) = command.spawn() {
+            let _ = fs::remove_file(&helper);
             let _ = tyut_keepalive_ipc::ensure_running(&cli);
             let _ = fs::remove_dir_all(&staging);
             return Err(format!("无法启动 Scoop 更新辅助进程：{error}"));
