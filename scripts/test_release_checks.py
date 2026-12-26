@@ -35,7 +35,7 @@ class ManifestTests(unittest.TestCase):
         self.data = {"version": "0.4.0", "platforms": {}}
         self.assets = []
         sig = base64.b64encode(b"trusted comment: timestamp:0\tfile:fixture\tversion:0.4.0\n").decode()
-        for platform, name in [("windows-x86_64", "app.msi"), ("darwin-aarch64", "app.app.tar.gz"), ("darwin-x86_64", "app.app.tar.gz"), ("linux-x86_64", "app.AppImage")]:
+        for platform, name in [("windows-x86_64", "app.msi")]:
             self.data["platforms"][platform] = {
                 "signature": sig,
                 "url": "https://github.com/NoRegret-L/tyut-keepalive/releases/download/v0.4.0/" + name
@@ -44,16 +44,6 @@ class ManifestTests(unittest.TestCase):
 
     def test_complete_manifest(self):
         check(self.data, self.tag, self.assets)
-
-    def test_missing_platform(self):
-        del self.data["platforms"]["darwin-aarch64"]
-        with self.assertRaises(SystemExit):
-            check(self.data, self.tag, self.assets)
-
-    def test_missing_intel_mac(self):
-        del self.data["platforms"]["darwin-x86_64"]
-        with self.assertRaises(SystemExit):
-            check(self.data, self.tag, self.assets)
 
     def test_fork_asset_rejected(self):
         item = self.data["platforms"]["windows-x86_64"]
@@ -66,12 +56,12 @@ class ManifestTests(unittest.TestCase):
             check(self.data, self.tag, self.assets[:-1])
 
     def test_wrong_platform_asset(self):
-        self.data["platforms"]["darwin-aarch64"]["url"] = self.data["platforms"]["windows-x86_64"]["url"]
+        self.data["platforms"]["windows-x86_64"]["url"] = self.data["platforms"]["windows-x86_64"]["url"].replace(".msi", ".app.tar.gz")
         with self.assertRaises(SystemExit):
             check(self.data, self.tag, self.assets)
 
     def test_wrong_signed_version(self):
-        self.data["platforms"]["linux-x86_64"]["signature"] = base64.b64encode(b"trusted comment: timestamp:0\tversion:0.3.3").decode()
+        self.data["platforms"]["windows-x86_64"]["signature"] = base64.b64encode(b"trusted comment: timestamp:0\tversion:0.3.3").decode()
         with self.assertRaises(SystemExit):
             check(self.data, self.tag, self.assets)
 

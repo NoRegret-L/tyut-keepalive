@@ -1,155 +1,36 @@
 {
-  "basis": "Conditional application MPL-2.0 approval reported for NoRegret-L and Code-famer-horse in PR #8. v0.9.2 updates first-party package version identities while retaining the same MPL-2.0 licensing terms. Third-party package approvals remain pinned to the exact versions recorded below. Distribution acceptance remains pending.",
-  "application": {
-    "name": "tyut-keepalive",
-    "version": "0.9.2",
-    "license": "MPL-2.0"
-  },
+  "basis": "Conditional application MPL-2.0 approval reported for NoRegret-L and Code-famer-horse in PR #8. v0.9.3 updates first-party package version identities while retaining the same MPL-2.0 licensing terms. Third-party package approvals remain pinned to the exact versions recorded below. Distribution acceptance remains pending.",
+  "application": {"name":"tyut-keepalive","version":"0.9.3","license":"MPL-2.0"},
   "application_components": [
-    {
-      "name": "tyut-keepalive-core",
-      "version": "0.9.2",
-      "license": "MPL-2.0",
-      "manifest": "src-tauri/crates/core/Cargo.toml"
-    },
-    {
-      "name": "tyut-keepalive-cli",
-      "version": "0.9.2",
-      "license": "MPL-2.0",
-      "manifest": "src-tauri/crates/cli/Cargo.toml"
-    },
-    {
-      "name": "tyut-keepalive-ipc",
-      "version": "0.9.2",
-      "license": "MPL-2.0",
-      "manifest": "src-tauri/crates/ipc/Cargo.toml"
-    }
+    {"name":"tyut-keepalive-core","version":"0.9.3","license":"MPL-2.0","manifest":"src-tauri/crates/core/Cargo.toml"},
+    {"name":"tyut-keepalive-cli","version":"0.9.3","license":"MPL-2.0","manifest":"src-tauri/crates/cli/Cargo.toml"},
+    {"name":"tyut-keepalive-ipc","version":"0.9.3","license":"MPL-2.0","manifest":"src-tauri/crates/ipc/Cargo.toml"}
   ],
   "packages": [
-    {
-      "name": "cssparser",
-      "version": "0.37.0",
-      "license": "MPL-2.0"
-    },
-    {
-      "name": "cssparser-macros",
-      "version": "0.7.1",
-      "license": "MPL-2.0"
-    },
-    {
-      "name": "dtoa-short",
-      "version": "0.3.5",
-      "license": "MPL-2.0"
-    },
-    {
-      "name": "icu_collections",
-      "version": "2.4.0",
-      "license": "Unicode-3.0"
-    },
-    {
-      "name": "icu_locale_core",
-      "version": "2.4.0",
-      "license": "Unicode-3.0"
-    },
-    {
-      "name": "icu_normalizer",
-      "version": "2.4.0",
-      "license": "Unicode-3.0"
-    },
-    {
-      "name": "icu_normalizer_data",
-      "version": "2.4.0",
-      "license": "Unicode-3.0"
-    },
-    {
-      "name": "icu_properties",
-      "version": "2.4.0",
-      "license": "Unicode-3.0"
-    },
-    {
-      "name": "icu_properties_data",
-      "version": "2.4.0",
-      "license": "Unicode-3.0"
-    },
-    {
-      "name": "icu_provider",
-      "version": "2.4.0",
-      "license": "Unicode-3.0"
-    },
-    {
-      "name": "litemap",
-      "version": "0.8.3",
-      "license": "Unicode-3.0"
-    },
-    {
-      "name": "option-ext",
-      "version": "0.2.0",
-      "license": "MPL-2.0"
-    },
-    {
-      "name": "potential_utf",
-      "version": "0.1.6",
-      "license": "Unicode-3.0"
-    },
-    {
-      "name": "selectors",
-      "version": "0.38.0",
-      "license": "MPL-2.0"
-    },
-    {
-      "name": "target-lexicon",
-      "version": "0.12.16",
-      "license": "Apache-2.0 WITH LLVM-exception"
-    },
-    {
-      "name": "tinystr",
-      "version": "0.8.5",
-      "license": "Unicode-3.0"
-    },
-    {
-      "name": "unicode-ident",
-      "version": "1.0.27",
-      "license": "Unicode-3.0"
-    },
-    {
-      "name": "writeable",
-      "version": "0.6.4",
-      "license": "Unicode-3.0"
-    },
-    {
-      "name": "yoke",
-      "version": "0.8.4",
-      "license": "Unicode-3.0"
-    },
-    {
-      "name": "yoke-derive",
-      "version": "0.8.4",
-      "license": "Unicode-3.0"
-    },
-    {
-      "name": "zerofrom",
-      "version": "0.1.8",
-      "license": "Unicode-3.0"
-    },
-    {
-      "name": "zerofrom-derive",
-      "version": "0.1.8",
-      "license": "Unicode-3.0"
-    },
-    {
-      "name": "zerotrie",
-      "version": "0.2.5",
-      "license": "Unicode-3.0"
-    },
-    {
-      "name": "zerovec",
-      "version": "0.11.9",
-      "license": "Unicode-3.0"
-    },
-    {
-      "name": "zerovec-derive",
-      "version": "0.11.7",
-      "license": "Unicode-3.0"
-    }
+    {"name":"cssparser","version":"0.37.0","license":"MPL-2.0"},
+    {"name":"cssparser-macros","version":"0.7.1","license":"MPL-2.0"},
+    {"name":"dtoa-short","version":"0.3.5","license":"MPL-2.0"},
+    {"name":"icu_collections","version":"2.4.0","license":"Unicode-3.0"},
+    {"name":"icu_locale_core","version":"2.4.0","license":"Unicode-3.0"},
+    {"name":"icu_normalizer","version":"2.4.0","license":"Unicode-3.0"},
+    {"name":"icu_normalizer_data","version":"2.4.0","license":"Unicode-3.0"},
+    {"name":"icu_properties","version":"2.4.0","license":"Unicode-3.0"},
+    {"name":"icu_properties_data","version":"2.4.0","license":"Unicode-3.0"},
+    {"name":"icu_provider","version":"2.4.0","license":"Unicode-3.0"},
+    {"name":"litemap","version":"0.8.3","license":"Unicode-3.0"},
+    {"name":"option-ext","version":"0.2.0","license":"MPL-2.0"},
+    {"name":"potential_utf","version":"0.1.6","license":"Unicode-3.0"},
+    {"name":"selectors","version":"0.38.0","license":"MPL-2.0"},
+    {"name":"target-lexicon","version":"0.12.16","license":"Apache-2.0 WITH LLVM-exception"},
+    {"name":"tinystr","version":"0.8.5","license":"Unicode-3.0"},
+    {"name":"unicode-ident","version":"1.0.27","license":"Unicode-3.0"},
+    {"name":"writeable","version":"0.6.4","license":"Unicode-3.0"},
+    {"name":"yoke","version":"0.8.4","license":"Unicode-3.0"},
+    {"name":"yoke-derive","version":"0.8.4","license":"Unicode-3.0"},
+    {"name":"zerofrom","version":"0.1.8","license":"Unicode-3.0"},
+    {"name":"zerofrom-derive","version":"0.1.8","license":"Unicode-3.0"},
+    {"name":"zerotrie","version":"0.2.5","license":"Unicode-3.0"},
+    {"name":"zerovec","version":"0.11.9","license":"Unicode-3.0"},
+    {"name":"zerovec-derive","version":"0.11.7","license":"Unicode-3.0"}
   ]
 }
