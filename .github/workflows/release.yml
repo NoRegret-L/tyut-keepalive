@@ -72,7 +72,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-15, ubuntu-latest]
+        os: [windows-latest]
     uses: ./.github/workflows/platform-checks.yml
     with:
       os: ${{ matrix.os }}
@@ -144,12 +144,6 @@ jobs:
             target: x86_64-pc-windows-msvc
             bundles: msi
             extensions: msi
-          - os: macos-15
-            platform: macos
-            arch: universal
-            target: universal-apple-darwin
-            bundles: app,dmg
-            extensions: dmg
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -320,47 +314,8 @@ jobs:
           name: signed-installer-${{ matrix.platform }}
           path: release-output/
           if-no-files-found: error
-  linux_cli:
-    needs: [trust, notices]
-    runs-on: ubuntu-22.04
-    container: ubuntu:20.04
-    env:
-      DEBIAN_FRONTEND: noninteractive
-    steps:
-      - run: |
-          apt-get update
-          apt-get install -y ca-certificates curl git build-essential pkg-config cmake libdbus-1-dev python3 binutils
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: x86_64-unknown-linux-gnu
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: src-tauri
-          shared-key: native-cli-focal
-          cache-bin: false
-      - uses: actions/download-artifact@v4
-        with:
-          name: signed-release-notices
-          path: src-tauri/license-evidence
-      - name: Test and build CLI on focal
-        run: |
-          cargo test --manifest-path src-tauri/Cargo.toml -p tyut-keepalive-cli -p tyut-keepalive-core -p tyut-keepalive-ipc --locked
-          python3 scripts/prepare_cli_sidecar.py --target x86_64-unknown-linux-gnu
-          python3 scripts/test_cli_smoke.py src-tauri/binaries/tyut-keepalive-cli-x86_64-unknown-linux-gnu
-          python3 scripts/package_cli.py --target x86_64-unknown-linux-gnu --output release-output --notices src-tauri/license-evidence
-      - uses: actions/upload-artifact@v4
-        with:
-          name: unsigned-linux-cli
-          path: release-output/
-          if-no-files-found: error
   assemble:
-    needs: [trust, verify, notices, bundle, linux_cli]
+    needs: [trust, verify, notices, bundle]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -380,20 +335,9 @@ jobs:
         with:
           name: signed-release-notices
           path: notices
-      - uses: actions/download-artifact@v4
-        with:
-          name: unsigned-linux-cli
-          path: release-output
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - name: Sign Linux CLI archive on the current runner
-        env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: |
-          npm ci
-          npm run tauri -- signer sign --app-version "${RELEASE_TAG#v}" release-output/*-linux-x64.tar.gz
       - name: Verify actual signatures and assemble complete manifest
         shell: bash
         env:
@@ -440,7 +384,7 @@ jobs:
           else
             test "$tag_object_sha" = "$SOURCE_SHA"
           fi
-          notes="CLI-first signed release: Windows/macOS GUI + Rust CLI; Linux CLI only. Windows GUI updates are app-scoped through the official Scoop manifest; Scoop is bootstrapped for the current user when absent, and unrelated Scoop apps are not updated. If a Scoop update is forcibly interrupted during its junction swap, recovery may require scoop reset tyut-keepalive@<version>. Package signatures and SHA256 checks are verified in CI. Physical-device installation smoke tests are not included. Source: $SOURCE_SHA"
+          notes="Windows GUI and Rust CLI release. macOS and Linux packages are not produced. Windows GUI updates are app-scoped through the official Scoop manifest; Scoop is bootstrapped for the current user when absent, and unrelated Scoop apps are not updated. If a Scoop update is forcibly interrupted during its junction swap, recovery may require scoop reset tyut-keepalive@<version>. Package signatures and SHA256 checks are verified in CI. Physical-device installation smoke tests are not included. Source: $SOURCE_SHA"
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             test "$(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft)" = true
             body="$(gh release view "$RELEASE_TAG" --json body --jq .body)"
