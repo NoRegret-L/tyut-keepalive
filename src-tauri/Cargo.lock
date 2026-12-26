@@ -998,7 +998,6 @@ dependencies = [
  "rustc_version",
  "syn 2.0.119",
 ]
-
 [[package]]
 name = "digest"
 version = "0.10.7"
@@ -1997,8 +1996,7 @@ dependencies = [
  "displaydoc",
  "potential_utf",
  "utf8_iter",
- "yoke",
- "zerofrom",
+ "yoke", "zerofrom",
  "zerovec",
 ]
 
@@ -2997,8 +2995,7 @@ version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ca347214e24bc973fc025fd0d36ebb179ff30536ed1f80252706db19ee452009"
 dependencies = [
- "objc2",
- "objc2-foundation",
+ "objc2", "objc2-foundation",
 ]
 
 [[package]]
@@ -3997,8 +3994,7 @@ dependencies = [
  "once_cell",
  "rustls",
  "rustls-native-certs",
- "rustls-platform-verifier-android",
- "rustls-webpki",
+ "rustls-platform-verifier-android", "rustls-webpki",
  "security-framework 3.7.0",
  "security-framework-sys",
  "webpki-root-certs",
@@ -4997,8 +4993,7 @@ dependencies = [
  "serde_json",
  "tauri",
  "thiserror 2.0.21",
- "tokio",
- "tracing",
+ "tokio", "tracing",
  "windows-sys 0.61.2",
  "zbus 5.19.0",
 ]
@@ -5512,7 +5507,7 @@ checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
 
 [[package]]
 name = "tyut-keepalive"
-version = "0.9.2"
+version = "0.9.3"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -5532,7 +5527,7 @@ dependencies = [
 
 [[package]]
 name = "tyut-keepalive-cli"
-version = "0.9.2"
+version = "0.9.3"
 dependencies = [
  "anyhow",
  "async-io",
@@ -5558,7 +5553,7 @@ dependencies = [
 
 [[package]]
 name = "tyut-keepalive-core"
-version = "0.9.2"
+version = "0.9.3"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -5577,7 +5572,7 @@ dependencies = [
 
 [[package]]
 name = "tyut-keepalive-ipc"
-version = "0.9.2"
+version = "0.9.3"
 dependencies = [
  "anyhow",
  "dirs 6.0.0",
@@ -5997,8 +5992,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "windows-collections"
-version = "0.3.2"
+name = "windows-collections"version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "23b2d95af1a8a14a3c7367e1ed4fc9c20e0a26e79551b1454d72583c97cc6610"
 dependencies = [
