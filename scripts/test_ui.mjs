@@ -3,7 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { normalizeTheme, readTheme, saveTheme, describeState, addHistory, HISTORY_LIMIT, keepaliveControls, filterHistory, diagnosticReport, countdownFrame, nextTaskFrame, shouldTickSchedule, updateProperty } from "../dist/ui-state.js";
+import { normalizeTheme, readTheme, saveTheme, describeState, addHistory, HISTORY_LIMIT, keepaliveControls, filterHistory, diagnosticReport, countdownFrame, nextTaskFrame, shouldTickSchedule, speedTestView, updateProperty } from "../dist/ui-state.js";
 
 test("theme supports three modes and handles corrupt preferences", () => {
   for (const theme of ["system", "light", "dark"]) assert.equal(normalizeTheme(theme), theme);
@@ -144,7 +144,24 @@ test("overview speed test exposes only latency and download without upload", () 
   assert.match(html, /<dt>下载速度<\/dt><dd id="speedDownload">/);
   assert.doesNotMatch(html, /上传速度|上行速度/);
   assert.match(main, /invoke\("run_speed_test"\)/);
-  assert.match(main, /" ms"/);
-  assert.match(main, /" MB\/s"/);
   assert.doesNotMatch(main, /uploadMbPerSec|上传速度/);
+});
+
+
+test("speed test presents successful, partial and failed measurements", () => {
+  const target = "mirror.example";
+  const latencyMs = 0;
+  const downloadMbPerSec = 2.125;
+  assert.deepEqual(speedTestView({ target, latencyMs, downloadMbPerSec }), {
+    target, latency: "0.0 ms", download: "2.13 MB/s", hint: "已完成测速",
+  });
+  assert.deepEqual(speedTestView({ target, latencyMs, downloadError: "下载超时" }), {
+    target, latency: "0.0 ms", download: "—", hint: "部分测速失败：下载超时",
+  });
+  assert.deepEqual(speedTestView({ target, downloadMbPerSec, latencyError: "探测超时" }), {
+    target, latency: "—", download: "2.13 MB/s", hint: "部分测速失败：探测超时",
+  });
+  assert.deepEqual(speedTestView({ target, latencyError: "探测超时", downloadError: "下载超时" }), {
+    target, latency: "—", download: "—", hint: "测速失败：探测超时；下载超时",
+  });
 });

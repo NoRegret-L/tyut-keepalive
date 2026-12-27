@@ -62,7 +62,7 @@ tyut-keepalive-cli --version
 
 ```bash
 mkdir -p ~/.local/bin ~/.local/opt/tyut-keepalive-cli
-tar -xzf TYUT-Keepalive-CLI-v0.9.2-macos-universal.tar.gz -C ~/.local/opt/tyut-keepalive-cli
+tar -xzf TYUT-Keepalive-CLI-v0.9.4-macos-universal.tar.gz -C ~/.local/opt/tyut-keepalive-cli
 install -m 755 ~/.local/opt/tyut-keepalive-cli/tyut-keepalive-cli ~/.local/bin/tyut-keepalive-cli
 export PATH="$HOME/.local/bin:$PATH"
 ```
@@ -74,6 +74,8 @@ export PATH="$HOME/.local/bin:$PATH"
 ## 使用
 
 GUI：打开应用，在连接设置中保存账号密码即可。可在设置页启用自启和通知，关闭窗口默认隐藏至托盘。
+
+桌面端测速：在概览页点击「开始测速」，查看到清华大学 TUNA 镜像站的 HTTP 响应时延和下载速度。测速不保存文件，不测上传。
 
 CLI：首次配置并启动（Windows、Linux、macOS 通用）：
 

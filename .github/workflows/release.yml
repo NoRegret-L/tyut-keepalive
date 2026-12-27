@@ -1,9 +1,7 @@
 name: Release
 on:
   push:
-    branches: ['v*']
     tags: ['v*']
-# Versioned refs are covered by push; create would launch a duplicate build for the same new ref.
   workflow_dispatch:
 permissions:
   contents: read
@@ -16,7 +14,7 @@ env:
   APPIMAGE_EXTRACT_AND_RUN: '1'
 jobs:
   trust:
-    if: github.repository == 'NoRegret-L/tyut-keepalive' && (github.ref_type == 'tag' || (github.ref_type == 'branch' && startsWith(github.ref_name, 'v')))
+    if: github.repository == 'NoRegret-L/tyut-keepalive' && github.ref_type == 'tag'
     permissions:
       contents: write
     runs-on: ubuntu-latest
@@ -34,40 +32,6 @@ jobs:
         run: |
           GITHUB_REF_NAME="$RELEASE_TAG" python scripts/check_security.py --release
           python -c 'import os; assert os.environ.get("TAURI_SIGNING_PRIVATE_KEY_PASSWORD"), "missing signing key password"'
-      - name: Create exact release tag from a versioned release branch
-        if: github.ref_type == 'branch'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          [[ "$RELEASE_TAG" =~ ^v[0-9]+[.][0-9]+[.][0-9]+$ ]]
-          resolve_tag_commit() {
-            local tag_ref object_type object_sha
-            tag_ref="$(gh api "repos/$GH_REPO/git/ref/tags/$RELEASE_TAG")"
-            object_type="$(jq -r '.object.type' <<< "$tag_ref")"
-            object_sha="$(jq -r '.object.sha' <<< "$tag_ref")"
-            if [[ "$object_type" == "tag" ]]; then
-              gh api "repos/$GH_REPO/git/tags/$object_sha" --jq .object.sha
-            else
-              printf '%s\n' "$object_sha"
-            fi
-          }
-          if gh api "repos/$GH_REPO/git/ref/tags/$RELEASE_TAG" >/dev/null 2>&1; then
-            existing_sha="$(resolve_tag_commit)"
-            if [[ "$existing_sha" != "$SOURCE_SHA" ]]; then
-              release_status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' --header "Authorization: Bearer $GH_TOKEN" --header "Accept: application/vnd.github+json" "https://api.github.com/repos/$GH_REPO/releases/tags/$RELEASE_TAG")"
-              if [[ "$release_status" != "404" ]]; then
-                echo "Refusing to move a tag when a release already exists or release state is unknown (HTTP $release_status)"
-                exit 1
-              fi
-              gh api --method PATCH "repos/$GH_REPO/git/refs/tags/$RELEASE_TAG" -f sha="$SOURCE_SHA" -F force=true
-            fi
-          else
-            gh api --method POST "repos/$GH_REPO/git/refs" -f ref="refs/tags/$RELEASE_TAG" -f sha="$SOURCE_SHA"
-          fi
-          test "$(resolve_tag_commit)" = "$SOURCE_SHA"
   verify:
     strategy:
       fail-fast: false
@@ -387,13 +351,14 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+          cache: npm
+      - name: Install locked Tauri CLI
+        run: npm ci --include=dev
       - name: Sign Linux CLI archive on the current runner
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: |
-          npm ci
-          npm run tauri -- signer sign --app-version "${RELEASE_TAG#v}" release-output/*-linux-x64.tar.gz
+        run: npm run tauri -- signer sign --app-version "${RELEASE_TAG#v}" release-output/*-linux-x64.tar.gz
       - name: Verify actual signatures and assemble complete manifest
         shell: bash
         env:
@@ -440,7 +405,7 @@ jobs:
           else
             test "$tag_object_sha" = "$SOURCE_SHA"
           fi
-          notes="CLI-first signed release: Windows/macOS GUI + Rust CLI; Linux CLI only. Windows GUI updates are app-scoped through the official Scoop manifest; Scoop is bootstrapped for the current user when absent, and unrelated Scoop apps are not updated. If a Scoop update is forcibly interrupted during its junction swap, recovery may require scoop reset tyut-keepalive@<version>. Package signatures and SHA256 checks are verified in CI. Physical-device installation smoke tests are not included. Source: $SOURCE_SHA"
+          notes="CLI-first signed release: Windows/macOS GUI + Rust CLI; Linux CLI only. Desktop GUI includes manual HTTP latency and download measurements. Windows GUI updates are app-scoped through the official Scoop manifest; Scoop is bootstrapped for the current user when absent, and unrelated Scoop apps are not updated. If a Scoop update is forcibly interrupted during its junction swap, recovery may require scoop reset tyut-keepalive@<version>. Package signatures and SHA256 checks are verified in CI. Physical-device installation smoke tests are not included. Source: $SOURCE_SHA"
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             test "$(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft)" = true
             body="$(gh release view "$RELEASE_TAG" --json body --jq .body)"

@@ -121,3 +121,17 @@ export function updateProperty(element, name, value) {
   element[name] = value;
   return true;
 }
+
+export function speedTestView(result) {
+  const hasLatency = Number.isFinite(result?.latencyMs);
+  const hasDownload = Number.isFinite(result?.downloadMbPerSec);
+  const errors = [result?.latencyError, result?.downloadError].filter(Boolean);
+  const status = hasLatency && hasDownload ? "已完成测速" :
+    (hasLatency || hasDownload ? "部分测速失败" : "测速失败");
+  return {
+    target: result?.target ?? "",
+    latency: hasLatency ? result.latencyMs.toFixed(1) + " ms" : "—",
+    download: hasDownload ? result.downloadMbPerSec.toFixed(2) + " MB/s" : "—",
+    hint: errors.length ? status + "：" + errors.join("；") : status,
+  };
+}

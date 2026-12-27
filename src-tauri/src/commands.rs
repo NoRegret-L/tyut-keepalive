@@ -54,8 +54,6 @@ pub(crate) fn hide_window(app: AppHandle) {
     }
 }
 #[tauri::command]
-pub(crate) async fn run_speed_test() -> Result<Value, String> {
-    tauri::async_runtime::spawn_blocking(crate::speedtest::measure)
-        .await
-        .map_err(|_| "测速任务已退出".to_string())?
+pub(crate) async fn run_speed_test() -> Result<crate::speedtest::SpeedTestResult, String> {
+    crate::speedtest::measure().await
 }
