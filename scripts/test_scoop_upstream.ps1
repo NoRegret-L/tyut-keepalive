@@ -182,9 +182,9 @@ try {
 
     Write-Host 'Installing official upstream Scoop into an isolated temporary root...'
     Invoke-RestMethod -Uri 'https://get.scoop.sh' | Invoke-Expression
-    $script:ScoopScript = Join-Path $env:SCOOP 'shims\scoop.ps1'
+    $script:ScoopScript = Join-Path $env:SCOOP 'apps\scoop\current\bin\scoop.ps1'
     if (-not (Test-Path -LiteralPath $script:ScoopScript)) {
-        throw "Scoop installer did not create the expected shim: $script:ScoopScript"
+        throw "Scoop installer did not create the expected entry point: $script:ScoopScript"
     }
 
     Invoke-ScoopCommand -ScoopArguments @('install', $manifestUrl)
@@ -248,6 +248,28 @@ try {
     }
     if ((Get-InstalledManifest -AppName 'other-fixture').version -ne '1.0.0') {
         throw 'A second app changed during the targeted update sequence.'
+    }
+
+    $inside = Join-Path $appRoot '3.0.0\tyut-update-probe.exe'
+    $outside = Join-Path $testRoot 'tyut-update-probe.exe'
+    Copy-Item -LiteralPath (Join-Path $env:WINDIR 'System32\ping.exe') -Destination $inside
+    Copy-Item -LiteralPath $inside -Destination $outside
+    $probe = Start-Process -FilePath $inside -ArgumentList '-t', '127.0.0.1' -PassThru -WindowStyle Hidden
+    try {
+        Write-FixtureManifest -ManifestPath $stableManifestPath -Version '4.0.0' -ArchivePath $archives.tyutV3 -Port $port
+        Invoke-IsolatedScoopAppUpdate
+        if ((Get-InstalledManifest -AppName 'tyut-keepalive').version -ne '3.0.0') {
+            throw 'Scoop unexpectedly updated while the helper was running inside the app directory.'
+        }
+        Stop-Process -Id $probe.Id
+        $probe.WaitForExit()
+        $probe = Start-Process -FilePath $outside -ArgumentList '-t', '127.0.0.1' -PassThru -WindowStyle Hidden
+        Invoke-IsolatedScoopAppUpdate
+        if ($probe.HasExited -or (Get-InstalledManifest -AppName 'tyut-keepalive').version -ne '4.0.0') {
+            throw 'Scoop did not update with the helper running outside the app directory.'
+        }
+    } finally {
+        if (-not $probe.HasExited) { Stop-Process -Id $probe.Id }
     }
 
     Write-Host 'Scoop upstream install metadata, URL updates, targeted update, reset and config restoration passed.'

@@ -168,8 +168,9 @@ fn scoop_root(legacy_exe: &Path) -> Result<PathBuf> {
 
 fn scoop_script(root: &Path) -> Option<PathBuf> {
     [
-        root.join("shims").join("scoop.ps1"),
+        // Call the real entry point so Windows PowerShell forwards the app arguments.
         root.join("apps").join("scoop").join("current").join("bin").join("scoop.ps1"),
+        root.join("shims").join("scoop.ps1"),
     ]
     .into_iter()
     .find(|path| path.is_file())
@@ -219,7 +220,19 @@ fn run_scoop(root: &Path, args: &[String]) -> Result<()> {
     command.arg(script);
     command.args(args);
     command.env("SCOOP", root);
+    let mut paths = vec![root.join("shims")];
+    if let Some(path) = env::var_os("PATH") {
+        paths.extend(env::split_paths(&path));
+    }
+    command.env("PATH", env::join_paths(paths).context("Scoop PATH 无效")?);
     let output = command.output().context("无法执行 Scoop")?;
+    if args.first().is_some_and(|arg| arg == "update")
+        && [&output.stdout, &output.stderr].iter().any(|stream| {
+            String::from_utf8_lossy(stream).contains("Running process detected, skip updating.")
+        })
+    {
+        bail!("Scoop 检测到应用安装目录中仍有进程运行，已跳过更新");
+    }
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         let stdout = String::from_utf8_lossy(&output.stdout);
@@ -229,8 +242,10 @@ fn run_scoop(root: &Path, args: &[String]) -> Result<()> {
             details.chars().take(3000).collect::<String>()
         );
     }
-    if !output.stdout.is_empty() {
-        log(&String::from_utf8_lossy(&output.stdout));
+    for stream in [&output.stdout, &output.stderr] {
+        if !stream.is_empty() {
+            log(&String::from_utf8_lossy(stream));
+        }
     }
     Ok(())
 }
@@ -849,6 +864,21 @@ pub fn update(
     legacy_exe: &Path,
     autostart: bool,
 ) -> Result<()> {
+    if let (Ok(dir), Ok(current)) = (ipc::data_dir(), env::current_exe()) {
+        if let Ok(entries) = fs::read_dir(dir) {
+            for entry in entries.flatten() {
+                let name = entry.file_name();
+                let name = name.to_string_lossy();
+                if entry.path() != current
+                    && name.starts_with("tyut-keepalive-updater-")
+                    && name.ends_with(".exe")
+                {
+                    // Windows keeps running executables locked. Remove copies left by earlier updates.
+                    let _ = fs::remove_file(entry.path());
+                }
+            }
+        }
+    }
     if let Err(error) = wait_for_parent(parent_pid) {
         let _ = fs::remove_dir_all(staging);
         return Err(error);
