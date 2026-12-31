@@ -7,7 +7,7 @@ description = "TYUT campus network auto-login (Tauri desktop)"
 
 [workspace]
 members = ["crates/core", "crates/cli", "crates/ipc"]
-exclude = ["vendor/glib-0.18.5", "vendor/tauri-plugin-power-monitor"]
+exclude = ["vendor/glib-0.18.5", "vendor/keyring-3.6.3", "vendor/tauri-plugin-power-monitor"]
 default-members = ["."]
 resolver = "2"
 
@@ -43,6 +43,8 @@ serde_json = "1.0.157"
 [patch.crates-io]
 # RUSTSEC-2024-0429: reviewed official two-line backport; see docs/v0.5.0-glib-backport.md.
 glib = { path = "vendor/glib-0.18.5" }
+# Keep synchronous Secret Service encryption without locking its unused async backend.
+keyring = { path = "vendor/keyring-3.6.3" }
 tauri-plugin-power-monitor = { path = "vendor/tauri-plugin-power-monitor" }
 
 # Official headless runtime for updater integration tests only; no new crate.

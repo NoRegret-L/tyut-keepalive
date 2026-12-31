@@ -150,10 +150,10 @@ jobs:
       - name: Audit resolved Cargo.lock (RustSec)
         if: runner.os == 'Linux'
         run: cargo audit --file src-tauri/Cargo.lock
-      - name: Audit original registry identity of vendored GLib (do not suppress advisories)
+      - name: Audit original registry identities of vendored GLib and Keyring
         if: runner.os == 'Linux'
         run: |
-          python scripts/check_glib_backport.py --audit-lock "$RUNNER_TEMP/glib-registry-audit.lock"
+          python scripts/check_glib_backport.py --audit-lock "$RUNNER_TEMP/glib-registry-audit.lock" --restore-keyring
           cargo audit --file "$RUNNER_TEMP/glib-registry-audit.lock"
   # Keep the original terminal check name for required status checks.
   # Every applicable lane must succeed; skipped/cancelled/failing lanes fail closed.
